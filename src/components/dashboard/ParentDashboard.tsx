@@ -30,10 +30,16 @@ import {
 } from 'lucide-react';
 import { PaystackModal, FeePaymentCategory } from '../paystack/PaystackModal';
 import { Payment, Student } from '../../types';
-import { calculateGradeForClass, isLowerPrimaryOrPreschool } from '../../utils/jhsGrading';
+import {
+  calculateGradeForClass,
+  calculateJHSGrade,
+  calculateLowerPrimaryGrade,
+  isLowerPrimaryOrPreschool
+} from '../../utils/jhsGrading';
 import { getInvoiceFinancialBreakdown, computeWardFinancials } from '../../utils/feeBreakdown';
 import { OfficialPaymentReceiptModal } from '../fees/OfficialPaymentReceiptModal';
 import { downloadPaymentReceiptPdf } from '../../utils/receiptPdfGenerator';
+import { getParentWards, getMarksForStudent } from '../../utils/markMatching';
 
 export const ParentDashboard: React.FC = () => {
   const {
@@ -71,19 +77,11 @@ export const ParentDashboard: React.FC = () => {
     balanceDue: 0
   };
 
-  // Find parent's ward (or match by studentId / guardianEmail / parent name)
-  const defaultStudent =
-    (currentUser?.studentId &&
-      students.find((s) => s.id === currentUser.studentId || s.admissionNo === currentUser.studentId)) ||
-    students.find(
-      (s) =>
-        (currentUser?.email && s.guardianEmail?.toLowerCase() === currentUser.email.toLowerCase()) ||
-        (currentUser?.phone && s.guardianPhone === currentUser.phone)
-    ) ||
-    students[0] ||
-    fallbackWard;
+  // Find parent's ward(s) dynamically (supports multiple children sharing phone/email)
+  const parentWards = useMemo(() => getParentWards(currentUser, students), [currentUser, students]);
+  const defaultStudent = parentWards[0] || fallbackWard;
 
-  const [selectedStudentId, setSelectedStudentId] = useState<string>(defaultStudent?.id || fallbackWard.id);
+  const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [paystackConfig, setPaystackConfig] = useState<{
     isOpen: boolean;
     customAmount?: number;
@@ -101,7 +99,10 @@ export const ParentDashboard: React.FC = () => {
     });
   };
 
-  const ward = students.find((s) => s.id === selectedStudentId) || defaultStudent || fallbackWard;
+  const ward =
+    parentWards.find((s) => s.id === selectedStudentId) ||
+    defaultStudent ||
+    fallbackWard;
   const wardFullName = `${ward.firstName} ${ward.lastName}`.toLowerCase().trim();
 
   // Reconciled Ward Financials (instantly deducts all Cash Desk, MoMo, Paystack, Bank payments)
@@ -138,15 +139,24 @@ export const ParentDashboard: React.FC = () => {
     });
   };
 
-  // Dynamic Ward Marks
-  const wardMarks = marks.filter((m) => m.studentId === ward.id);
+  // Dynamic Ward Marks (matched by studentId, admissionNo, or studentName fallback)
+  const wardMarks = useMemo(
+    () => getMarksForStudent(ward, marks, { deduplicateBySubject: true }),
+    [ward, marks]
+  );
   const averageScore =
     wardMarks.length > 0
-      ? Math.round(wardMarks.reduce((sum, m) => sum + m.totalScore, 0) / wardMarks.length)
+      ? Math.round(wardMarks.reduce((sum, m) => sum + (m.totalScore ?? m.score ?? 0), 0) / wardMarks.length)
       : 0;
+  const isWardLowerPrimary = isLowerPrimaryOrPreschool(ward.className);
+  const wardOverallEval = isWardLowerPrimary
+    ? calculateLowerPrimaryGrade(averageScore)
+    : calculateJHSGrade(averageScore);
 
   // Dynamic Attendance
-  const wardAttendance = attendance.filter((a) => a.studentId === ward.id);
+  const wardAttendance = attendance.filter(
+    (a) => a.studentId === ward.id || (ward.admissionNo && a.studentId === ward.admissionNo)
+  );
   const presentDays = wardAttendance.filter((a) => a.status === 'Present' || a.status === 'Late').length;
   const attendanceRate =
     wardAttendance.length > 0 ? Math.round((presentDays / wardAttendance.length) * 100) : 0;
@@ -176,10 +186,28 @@ export const ParentDashboard: React.FC = () => {
               Welcome, {currentUser?.name || 'Parent / Guardian'}
             </h1>
             <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-emerald-100/90">
-              <div className="flex items-center gap-1.5 bg-emerald-900/80 px-2.5 py-1 rounded-lg border border-emerald-700">
-                <GraduationCap className="w-4 h-4 text-amber-400" />
-                <span className="font-bold">Ward: {ward.firstName} {ward.lastName}</span>
-              </div>
+              {parentWards.length > 1 ? (
+                <div className="flex items-center gap-1.5 bg-emerald-900/80 px-2.5 py-1 rounded-lg border border-emerald-700">
+                  <GraduationCap className="w-4 h-4 text-amber-400 shrink-0" />
+                  <select
+                    value={ward.id}
+                    onChange={(e) => setSelectedStudentId(e.target.value)}
+                    aria-label="Select Ward"
+                    className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
+                  >
+                    {parentWards.map((w) => (
+                      <option key={w.id} value={w.id} className="text-slate-900">
+                        Ward: {w.firstName} {w.lastName} ({w.className})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 bg-emerald-900/80 px-2.5 py-1 rounded-lg border border-emerald-700">
+                  <GraduationCap className="w-4 h-4 text-amber-400" />
+                  <span className="font-bold">Ward: {ward.firstName} {ward.lastName}</span>
+                </div>
+              )}
               <span className="text-emerald-300">•</span>
               <span className="font-medium">Class: <strong className="text-white">{ward.className || 'Not Assigned'}</strong></span>
               <span className="text-emerald-300">•</span>
@@ -318,9 +346,22 @@ export const ParentDashboard: React.FC = () => {
               </div>
             </div>
             <div className="mt-3">
-              <span className="text-2xl font-black text-slate-900 font-['Outfit']">{wardMarks.length > 0 ? `${averageScore}%` : '—'}</span>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-black text-slate-900 font-['Outfit']">
+                  {wardMarks.length > 0 ? `${averageScore}%` : '—'}
+                </span>
+                {wardMarks.length > 0 && (
+                  <span className="text-[11px] font-black px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
+                    {isWardLowerPrimary
+                      ? (wardOverallEval as any).position || wardOverallEval.grade
+                      : `Grade ${wardOverallEval.grade}`}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] font-semibold text-emerald-700 mt-1">
-                {wardMarks.length > 0 ? `${wardMarks.length} Subject(s) Assessed` : 'Pending terminal entries'}
+                {wardMarks.length > 0
+                  ? `${wardMarks.length} Subject(s) Assessed • ${wardOverallEval.interpretation}`
+                  : 'Pending terminal entries'}
               </p>
             </div>
           </div>
@@ -412,53 +453,79 @@ export const ParentDashboard: React.FC = () => {
 
             {/* Subject Scores Table */}
             {wardMarks.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
-                      <th className="pb-2.5">Subject</th>
-                      <th className="pb-2.5 text-center">Raw Score</th>
-                      {isLowerPrimaryOrPreschool(ward.className) ? (
-                        <th className="pb-2.5 text-center">Position</th>
-                      ) : (
-                        <th className="pb-2.5 text-center">Grade</th>
-                      )}
-                      <th className="pb-2.5 text-right">Interpretation</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {wardMarks.map((sub, idx) => {
-                      const totalSc = sub.totalScore ?? sub.score ?? 0;
-                      const gradeRes = calculateGradeForClass(totalSc, ward.className, sub.specialStatus);
-                      const isLower = isLowerPrimaryOrPreschool(ward.className);
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2">
+                    <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                      {isWardLowerPrimary ? 'Overall Position' : 'Overall Grade'}
+                    </span>
+                    <span className="text-sm font-black text-emerald-950">
+                      {isWardLowerPrimary
+                        ? (wardOverallEval as any).position || wardOverallEval.grade
+                        : `Grade ${wardOverallEval.grade}`}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Average</span>
+                    <span className="text-sm font-black font-mono text-slate-900">{averageScore}%</span>
+                  </div>
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-2">
+                    <span className="text-[10px] font-bold uppercase text-amber-800 block">Standing</span>
+                    <span className="text-[11px] font-black text-amber-950">{wardOverallEval.interpretation}</span>
+                  </div>
+                </div>
 
-                      return (
-                        <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-2.5 font-bold text-slate-800">{sub.subjectName || sub.subject}</td>
-                          <td className="py-2.5 text-center font-bold text-slate-900 font-mono">
-                            {sub.specialStatus === 'IC' ? 'IC' : sub.specialStatus === 'Audit' ? 'AUDIT' : `${totalSc}%`}
-                          </td>
-                          {isLower ? (
-                            <td className="py-2.5 text-center">
-                              <span className={`font-black px-2 py-0.5 rounded text-[11px] border ${gradeRes.badgeClass}`}>
-                                {gradeRes.position || gradeRes.grade}
-                              </span>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
+                        <th className="pb-2.5">Subject</th>
+                        <th className="pb-2.5 text-center">Raw Score</th>
+                        {isWardLowerPrimary ? (
+                          <th className="pb-2.5 text-center">Position</th>
+                        ) : (
+                          <th className="pb-2.5 text-center">Grade</th>
+                        )}
+                        <th className="pb-2.5 text-center">Interpretation</th>
+                        <th className="pb-2.5">Teacher&apos;s Remarks</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {wardMarks.map((sub, idx) => {
+                        const totalSc = sub.totalScore ?? sub.score ?? 0;
+                        const gradeRes = calculateGradeForClass(totalSc, ward.className, sub.specialStatus);
+
+                        return (
+                          <tr key={sub.id || idx} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-2.5 font-bold text-slate-800">{sub.subjectName || sub.subject}</td>
+                            <td className="py-2.5 text-center font-bold text-slate-900 font-mono">
+                              {sub.specialStatus === 'IC' ? 'IC' : sub.specialStatus === 'Audit' ? 'AUDIT' : `${totalSc}%`}
                             </td>
-                          ) : (
-                            <td className="py-2.5 text-center">
-                              <span className={`font-black px-2 py-0.5 rounded text-[11px] border ${gradeRes.badgeClass}`}>
-                                {gradeRes.grade}
-                              </span>
+                            {isWardLowerPrimary ? (
+                              <td className="py-2.5 text-center">
+                                <span className={`font-black px-2 py-0.5 rounded text-[11px] border ${gradeRes.badgeClass}`}>
+                                  {gradeRes.position || gradeRes.grade}
+                                </span>
+                              </td>
+                            ) : (
+                              <td className="py-2.5 text-center">
+                                <span className={`font-black px-2 py-0.5 rounded text-[11px] border ${gradeRes.badgeClass}`}>
+                                  {gradeRes.grade}
+                                </span>
+                              </td>
+                            )}
+                            <td className="py-2.5 text-center font-medium text-slate-700 text-[11px]">
+                              {gradeRes.interpretation}
                             </td>
-                          )}
-                          <td className="py-2.5 text-right font-medium text-slate-700 text-[11px]">
-                            {gradeRes.interpretation}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            <td className="py-2.5 text-slate-600 italic text-[11px]">
+                              {sub.remarks || sub.remark || gradeRes.interpretation}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             ) : (
               <div className="p-8 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center">

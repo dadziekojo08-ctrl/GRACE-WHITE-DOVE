@@ -36,13 +36,23 @@ import {
   ShieldCheck,
   CheckSquare,
   Square,
-  Camera
+  Camera,
+  Award
 } from 'lucide-react';
 import { DigitalIdCardGenerator } from './DigitalIdCardGenerator';
 import { AcademicProgressChart } from '../academic/AcademicProgressChart';
 import { getAllowedClassesForTeacher, normalizeClassKey } from '../../utils/classAccess';
 import { StudentPhotoUpload } from './StudentPhotoUpload';
 import { QuickPhotoUploadModal } from './QuickPhotoUploadModal';
+import { getMarksForStudent } from '../../utils/markMatching';
+import {
+  calculateGradeForClass,
+  calculateJHSGrade,
+  calculateLowerPrimaryGrade,
+  isLowerPrimaryOrPreschool
+} from '../../utils/jhsGrading';
+import { SchoolLogo } from '../common/SchoolLogo';
+import { printReportSheet } from '../../utils/printUtils';
 
 export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: Student) => void }> = ({
   onOpenPaystackForStudent
@@ -56,6 +66,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
     marks,
     exams,
     academicYear,
+    currentTerm,
     attendance,
     invoices,
     classes,
@@ -945,7 +956,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                   }`}
                 >
                   <GraduationCap className="w-3.5 h-3.5" />
-                  3-Term Academic Progress
+                  Report Card &amp; Academic Progress
                 </button>
                 <button
                   type="button"
@@ -978,18 +989,196 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
 
             {/* Profile Content */}
             <div className="p-5 sm:p-6 space-y-5 max-h-[75vh] overflow-y-auto">
-              {/* TAB 1: ACADEMIC PROGRESS & RECHARTS 3-TERM CHART */}
-              {profileActiveTab === 'academics' && (
-                <div className="space-y-4 animate-in fade-in duration-150">
-                  <AcademicProgressChart
-                    student={activeStudentProfile}
-                    marks={marks}
-                    exams={exams}
-                    academicYear={academicYear}
-                    showCardWrapper={false}
-                  />
-                </div>
-              )}
+              {/* TAB 1: TERMINAL REPORT CARD + 3-TERM ACADEMIC PROGRESS */}
+              {profileActiveTab === 'academics' && (() => {
+                const studentReportMarks = getMarksForStudent(activeStudentProfile, marks, {
+                  deduplicateBySubject: true
+                });
+                const isLower = isLowerPrimaryOrPreschool(activeStudentProfile.className);
+                const totalScoreSum = studentReportMarks.reduce(
+                  (sum, m) => sum + (m.totalScore ?? m.score ?? 0),
+                  0
+                );
+                const avgScore =
+                  studentReportMarks.length > 0
+                    ? Math.round((totalScoreSum / studentReportMarks.length) * 10) / 10
+                    : 0;
+                const overallEval = isLower
+                  ? calculateLowerPrimaryGrade(avgScore)
+                  : calculateJHSGrade(avgScore);
+
+                return (
+                  <div className="space-y-5 animate-in fade-in duration-150">
+                    {/* Official Student Terminal Report Card */}
+                    <div className="bg-white rounded-2xl border border-emerald-200 shadow-xs overflow-hidden">
+                      <div className="bg-emerald-950 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-amber-400 text-emerald-950 flex items-center justify-center shrink-0">
+                            <Award className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h4 className="font-bold text-xs sm:text-sm font-['Outfit']">
+                              Official Student Terminal Report Card
+                            </h4>
+                            <p className="text-[11px] text-emerald-200">
+                              {activeStudentProfile.className} • {academicYear} ({currentTerm}) •{' '}
+                              {studentReportMarks.length} Subject(s) Filled
+                            </p>
+                          </div>
+                        </div>
+                        {studentReportMarks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printReportSheet(
+                                'student-profile-report-sheet',
+                                `Report Card - ${activeStudentProfile.firstName} ${activeStudentProfile.lastName}`
+                              )
+                            }
+                            className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold text-xs rounded-lg flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Print Report Card
+                          </button>
+                        )}
+                      </div>
+
+                      <div id="student-profile-report-sheet" className="p-4 space-y-3">
+                        <div className="hidden print:flex items-center gap-3 border-b-2 border-emerald-900 pb-2 mb-2">
+                          <SchoolLogo className="w-12 h-12 object-contain" />
+                          <div>
+                            <h2 className="text-lg font-black text-emerald-950 uppercase">
+                              Grace White Dove School Complex
+                            </h2>
+                            <p className="text-xs text-slate-600">
+                              Official Student Report Card • {activeStudentProfile.firstName}{' '}
+                              {activeStudentProfile.lastName} ({activeStudentProfile.admissionNo}) •{' '}
+                              {activeStudentProfile.className} • {academicYear} ({currentTerm})
+                            </p>
+                          </div>
+                        </div>
+
+                        {studentReportMarks.length > 0 ? (
+                          <>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
+                                <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                                  {isLower ? 'Overall Position' : 'Overall Grade'}
+                                </span>
+                                <span className="text-base font-black text-emerald-950">
+                                  {isLower
+                                    ? (overallEval as any).position || overallEval.grade
+                                    : `Grade ${overallEval.grade}`}
+                                </span>
+                              </div>
+                              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                                <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                                  Average Score
+                                </span>
+                                <span className="text-base font-black font-mono text-slate-900">
+                                  {avgScore}%
+                                </span>
+                              </div>
+                              <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                                <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                                  Subjects Filled
+                                </span>
+                                <span className="text-base font-black font-mono text-slate-900">
+                                  {studentReportMarks.length}
+                                </span>
+                              </div>
+                              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-center">
+                                <span className="text-[10px] font-bold uppercase text-amber-800 block">
+                                  Standing
+                                </span>
+                                <span className="text-xs font-black text-amber-950 block mt-0.5">
+                                  {overallEval.interpretation}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                              <table className="w-full text-left text-xs border-collapse">
+                                <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
+                                  <tr>
+                                    <th className="py-2 px-3">Subject</th>
+                                    <th className="py-2 px-3 text-center">Score</th>
+                                    <th className="py-2 px-3 text-center">
+                                      {isLower ? 'Position' : 'Grade'}
+                                    </th>
+                                    <th className="py-2 px-3 text-center">Interpretation</th>
+                                    <th className="py-2 px-3">Teacher&apos;s Remarks</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {studentReportMarks.map((m, idx) => {
+                                    const rawScore = m.totalScore ?? m.score ?? 0;
+                                    const gradeInfo = calculateGradeForClass(
+                                      rawScore,
+                                      activeStudentProfile.className,
+                                      m.specialStatus
+                                    );
+                                    return (
+                                      <tr
+                                        key={m.id || idx}
+                                        className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}
+                                      >
+                                        <td className="py-2 px-3 font-bold text-slate-900">
+                                          {m.subjectName || m.subject}
+                                        </td>
+                                        <td className="py-2 px-3 text-center font-mono font-bold text-slate-900">
+                                          {m.specialStatus === 'IC'
+                                            ? 'IC'
+                                            : m.specialStatus === 'Audit'
+                                            ? 'AUDIT'
+                                            : `${rawScore}%`}
+                                        </td>
+                                        <td className="py-2 px-3 text-center">
+                                          <span
+                                            className={`px-2 py-0.5 rounded text-[10px] font-black border ${gradeInfo.badgeClass}`}
+                                          >
+                                            {isLower
+                                              ? gradeInfo.position || gradeInfo.grade
+                                              : gradeInfo.grade}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3 text-center font-semibold text-slate-700">
+                                          {gradeInfo.interpretation}
+                                        </td>
+                                        <td className="py-2 px-3 text-slate-600 italic">
+                                          {m.remarks || m.remark || gradeInfo.interpretation}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-1">
+                            <Award className="w-7 h-7 text-slate-300 mx-auto" />
+                            <p className="text-xs font-bold text-slate-700">
+                              No Report Card Marks Recorded Yet
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Once teachers enter and save subject marks for {activeStudentProfile.firstName}, the full report card appears here and in the Parent Portal.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <AcademicProgressChart
+                      student={activeStudentProfile}
+                      marks={marks}
+                      exams={exams}
+                      academicYear={academicYear}
+                      showCardWrapper={true}
+                    />
+                  </div>
+                );
+              })()}
 
               {/* TAB 2: PARTICULARS & GUARDIAN */}
               {profileActiveTab === 'particulars' && (

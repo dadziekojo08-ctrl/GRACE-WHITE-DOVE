@@ -41,6 +41,7 @@ import {
   LOWER_PRIMARY_GRADING_SCHEME,
   isLowerPrimaryOrPreschool
 } from '../../utils/jhsGrading';
+import { getParentWards, getMarksForStudent } from '../../utils/markMatching';
 
 export type ChildTab = 'academic-report' | 'school-fees';
 
@@ -97,19 +98,10 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
     balanceDue: 0
   };
 
-  // Identify ward
-  const defaultStudent =
-    (currentUser?.studentId &&
-      students.find((s) => s.id === currentUser.studentId || s.admissionNo === currentUser.studentId)) ||
-    students.find(
-      (s) =>
-        (currentUser?.email && s.guardianEmail?.toLowerCase() === currentUser.email.toLowerCase()) ||
-        (currentUser?.phone && s.guardianPhone === currentUser.phone)
-    ) ||
-    students[0] ||
-    fallbackWard;
-
-  const ward = defaultStudent || fallbackWard;
+  // Identify ward(s) dynamically
+  const parentWards = useMemo(() => getParentWards(currentUser, students), [currentUser, students]);
+  const [selectedWardId, setSelectedWardId] = useState<string>('');
+  const ward = parentWards.find((s) => s.id === selectedWardId) || parentWards[0] || fallbackWard;
   const wardFullName = `${ward.firstName} ${ward.lastName}`.toLowerCase().trim();
 
   // Reconciled Ward Financials (instantly deducts all Cash Desk, MoMo, Paystack, Bank payments)
@@ -146,8 +138,11 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
     });
   };
 
-  // Real Ward Marks from system
-  const wardMarks = marks.filter((m) => m.studentId === ward.id);
+  // Real Ward Marks from system (matched by studentId, admissionNo, or studentName fallback)
+  const wardMarks = useMemo(
+    () => getMarksForStudent(ward, marks, { deduplicateBySubject: true }),
+    [ward, marks]
+  );
   const averageScore =
     wardMarks.length > 0
       ? Math.round(wardMarks.reduce((sum, m) => sum + (m.totalScore ?? m.score ?? 0), 0) / wardMarks.length)
@@ -158,11 +153,14 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
       gradePoint: m.gradePoint,
       score: m.totalScore ?? m.score,
       specialStatus: m.specialStatus
-    }))
+    })),
+    ward.className
   );
 
   // Real Ward Attendance
-  const wardAttendance = attendance.filter((a) => a.studentId === ward.id);
+  const wardAttendance = attendance.filter(
+    (a) => a.studentId === ward.id || (ward.admissionNo && a.studentId === ward.admissionNo)
+  );
   const presentDays = wardAttendance.filter((a) => a.status === 'Present' || a.status === 'Late').length;
   const attendanceRate =
     wardAttendance.length > 0 ? Math.round((presentDays / wardAttendance.length) * 100) : 0;
@@ -195,6 +193,23 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
             <p className="text-xs sm:text-sm text-emerald-100/80 mt-1">
               {ward.className || 'Not Assigned'} • Admission No: <span className="text-amber-300 font-mono font-bold">{ward.admissionNo || 'N/A'}</span> • Class Tutor: {ward.classTeacher || 'Assigned Tutor'}
             </p>
+            {parentWards.length > 1 && (
+              <div className="mt-2.5 flex items-center gap-2">
+                <span className="text-[11px] font-bold text-amber-300">Switch Child:</span>
+                <select
+                  value={ward.id}
+                  onChange={(e) => setSelectedWardId(e.target.value)}
+                  aria-label="Switch Child"
+                  className="bg-emerald-950/90 text-white border border-emerald-600 rounded-lg px-2.5 py-1 text-xs font-bold focus:outline-none cursor-pointer"
+                >
+                  {parentWards.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.firstName} {w.lastName} ({w.className})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -347,16 +362,16 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 print:gap-1.5 shrink-0 print:my-1">
               {isLowerPrimaryOrPreschool(ward.className) ? (
                 <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                  <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Class Level</span>
-                  <span className="text-xs print:text-[9pt] font-black text-emerald-950 font-['Outfit'] block mt-0.5">
-                    {ward.className}
+                  <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Overall Position</span>
+                  <span className="text-lg print:text-base font-black text-emerald-950 font-['Outfit'] block mt-0.5">
+                    {wardMarks.length > 0 ? calculateLowerPrimaryGrade(averageScore).position : '—'}
                   </span>
                 </div>
               ) : (
                 <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
                   <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Overall Numerical Grade</span>
                   <span className="text-lg print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
-                    Grade {calculateJHSGrade(averageScore).grade}
+                    {wardMarks.length > 0 ? `Grade ${calculateJHSGrade(averageScore).grade}` : '—'}
                   </span>
                 </div>
               )}
@@ -371,9 +386,11 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
               <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
                 <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Standing</span>
                 <span className="text-xs print:text-[8.5pt] font-black text-emerald-800 block mt-0.5">
-                  {isLowerPrimaryOrPreschool(ward.className)
-                    ? calculateLowerPrimaryGrade(averageScore).interpretation
-                    : calculateJHSGrade(averageScore).interpretation}
+                  {wardMarks.length > 0
+                    ? isLowerPrimaryOrPreschool(ward.className)
+                      ? calculateLowerPrimaryGrade(averageScore).interpretation
+                      : calculateJHSGrade(averageScore).interpretation
+                    : 'Pending Marks'}
                 </span>
               </div>
             </div>

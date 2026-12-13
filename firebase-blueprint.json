@@ -106,6 +106,70 @@
         "academicYear": { "type": "string" }
       },
       "required": ["id", "voucherNo", "title", "category", "amount", "date", "status"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Termly examination session definition",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "className": { "type": "string" },
+        "term": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "title", "term", "academicYear", "status"]
+    },
+    "ExamSchedule": {
+      "title": "ExamSchedule",
+      "description": "Subject examination timetable slot",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "examId": { "type": "string" },
+        "className": { "type": "string" },
+        "subject": { "type": "string" },
+        "date": { "type": "string" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "room": { "type": "string" },
+        "maxMarks": { "type": "number" },
+        "invigilator": { "type": "string" }
+      },
+      "required": ["id", "examId", "className", "subject", "date"]
+    },
+    "MarkEntry": {
+      "title": "MarkEntry",
+      "description": "Student subject mark and report card entry recorded by a teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "examId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "admissionNo": { "type": "string" },
+        "studentName": { "type": "string" },
+        "className": { "type": "string" },
+        "subject": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "score": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "classScore": { "type": "number" },
+        "examScore": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "grade": { "type": "string" },
+        "gradePoint": { "type": "number" },
+        "interpretation": { "type": "string" },
+        "specialStatus": { "type": "string" },
+        "remark": { "type": "string" },
+        "remarks": { "type": "string" },
+        "term": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "recordedAt": { "type": "string" }
+      },
+      "required": ["id", "examId", "studentId", "studentName", "className", "subject", "score", "grade"]
     }
   },
   "firestore": {
@@ -128,6 +192,18 @@
     "/expenses/{expenseId}": {
       "schema": "Expense",
       "description": "School operating expenditure records"
+    },
+    "/exams/{examId}": {
+      "schema": "Exam",
+      "description": "Examination definitions"
+    },
+    "/examSchedules/{scheduleId}": {
+      "schema": "ExamSchedule",
+      "description": "Examination schedules"
+    },
+    "/marks/{markId}": {
+      "schema": "MarkEntry",
+      "description": "Student report card marks and teacher remarks"
     }
   }
 }

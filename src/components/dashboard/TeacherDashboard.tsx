@@ -64,6 +64,7 @@ import {
 import { StudentPhotoUpload } from '../students/StudentPhotoUpload';
 import { QuickPhotoUploadModal } from '../students/QuickPhotoUploadModal';
 import { DigitalIdCardGenerator } from '../students/DigitalIdCardGenerator';
+import { getMarksForStudent } from '../../utils/markMatching';
 
 export type TeacherDashboardTab =
   | 'overview'
@@ -85,7 +86,8 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     markAttendance,
     bulkMarkAttendance,
     marks,
-    recordMark,
+    exams,
+    bulkRecordMarks,
     classes,
     subjects,
     timetable,
@@ -104,8 +106,8 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
 
   const [currentTab, setCurrentTab] = useState<TeacherDashboardTab>(initialTab);
   const [studentSearch, setStudentSearch] = useState('');
-  const [selectedGradeSubject, setSelectedGradeSubject] = useState('Core Mathematics');
-  const [gradeInputMap, setGradeInputMap] = useState<{ [studentId: string]: { rawScore: number } }>({});
+  const [selectedGradeSubject, setSelectedGradeSubject] = useState('Mathematics');
+  const [gradeInputMap, setGradeInputMap] = useState<{ [studentId: string]: { rawScore: number; remarks?: string } }>({});
   const [gradeSaveSuccess, setGradeSaveSuccess] = useState(false);
   const [isReimburseModalOpen, setIsReimburseModalOpen] = useState(false);
   const [reimburseForm, setReimburseForm] = useState({
@@ -373,19 +375,69 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     setTimeout(() => setPayrollGenMessage(null), 4000);
   };
 
-  // Grade distributions dynamically from marks
-  const subjectMarks = marks.filter((m) => !selectedGradeSubject || m.subject === selectedGradeSubject || m.subjectName === selectedGradeSubject);
-  const totalClassScoreAvg = marks.length > 0 ? Math.round(marks.reduce((acc, m) => acc + (m.score || m.totalScore || 0), 0) / marks.length) : 0;
+  // Level-appropriate subjects for Grade Book entry
+  const isScopeLowerPrimary = isLowerPrimaryOrPreschool(
+    teacherAssignedClass || displayStudents[0]?.className
+  );
+  const gradeSubjectOptions = useMemo(() => {
+    const defaults = isScopeLowerPrimary
+      ? [
+          'Mathematics',
+          'English Language',
+          'Natural Science',
+          'Our World Our People',
+          'Religious & Moral Education (RME)',
+          'Creative Arts & Craft',
+          'Computing (ICT)',
+          'Ghanaian Language (Twi)',
+          'French Language',
+          'Rhymes & Letter Sounds'
+        ]
+      : [
+          'Mathematics',
+          'Integrated Science',
+          'English Language',
+          'Social Studies',
+          'Computing & ICT',
+          'French Language',
+          'Religious & Moral Education (RME)',
+          'Creative Arts & Design',
+          'Career Technology',
+          'Ghanaian Language & Culture'
+        ];
+    const customNames = (subjects || []).map((s) => s.name).filter(Boolean);
+    return Array.from(new Set([...defaults, ...customNames]));
+  }, [isScopeLowerPrimary, subjects]);
+
+  const scopedClassMarks = useMemo(() => {
+    const ids = new Set(displayStudents.map((s) => s.id));
+    const adms = new Set(displayStudents.map((s) => s.admissionNo).filter(Boolean));
+    return marks.filter(
+      (m) =>
+        ids.has(m.studentId) ||
+        (m.admissionNo && adms.has(m.admissionNo)) ||
+        (m.studentId && adms.has(m.studentId))
+    );
+  }, [marks, displayStudents]);
+
+  // Grade distributions dynamically from scoped marks
+  const subjectMarks = scopedClassMarks.filter(
+    (m) => !selectedGradeSubject || (m.subject || m.subjectName || '').toLowerCase() === selectedGradeSubject.toLowerCase()
+  );
+  const totalClassScoreAvg =
+    scopedClassMarks.length > 0
+      ? Math.round(scopedClassMarks.reduce((acc, m) => acc + (m.totalScore ?? m.score ?? 0), 0) / scopedClassMarks.length)
+      : 0;
 
   const gradeDistributionData = [
-    { grade: 'A (80-100%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 80).length, fill: '#059669' },
-    { grade: 'B+ (75-79%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 75 && (m.score || m.totalScore || 0) < 80).length, fill: '#10b981' },
-    { grade: 'B (70-74%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 70 && (m.score || m.totalScore || 0) < 75).length, fill: '#34d399' },
-    { grade: 'C+ (65-69%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 65 && (m.score || m.totalScore || 0) < 70).length, fill: '#6ee7b7' },
-    { grade: 'C (60-64%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 60 && (m.score || m.totalScore || 0) < 65).length, fill: '#f59e0b' },
-    { grade: 'D+ (55-59%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 55 && (m.score || m.totalScore || 0) < 60).length, fill: '#fbbf24' },
-    { grade: 'D (50-54%)', count: marks.filter((m) => (m.score || m.totalScore || 0) >= 50 && (m.score || m.totalScore || 0) < 55).length, fill: '#f97316' },
-    { grade: 'E (<50%)', count: marks.filter((m) => (m.score || m.totalScore || 0) < 50).length, fill: '#ef4444' }
+    { grade: 'A (80-100%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 80).length, fill: '#059669' },
+    { grade: 'B+ (75-79%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 75 && (m.totalScore ?? m.score ?? 0) < 80).length, fill: '#10b981' },
+    { grade: 'B (70-74%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 70 && (m.totalScore ?? m.score ?? 0) < 75).length, fill: '#34d399' },
+    { grade: 'C+ (65-69%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 65 && (m.totalScore ?? m.score ?? 0) < 70).length, fill: '#6ee7b7' },
+    { grade: 'C (60-64%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 60 && (m.totalScore ?? m.score ?? 0) < 65).length, fill: '#f59e0b' },
+    { grade: 'D+ (55-59%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 55 && (m.totalScore ?? m.score ?? 0) < 60).length, fill: '#fbbf24' },
+    { grade: 'D (50-54%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) >= 50 && (m.totalScore ?? m.score ?? 0) < 55).length, fill: '#f97316' },
+    { grade: 'E (<50%)', count: scopedClassMarks.filter((m) => (m.totalScore ?? m.score ?? 0) < 50).length, fill: '#ef4444' }
   ];
 
   // Quick mark all present
@@ -398,31 +450,54 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     bulkMarkAttendance(records);
   };
 
-  // Save quick grades
+  // Save quick grades (persists to Firestore + Parent Portal + Student Profiles)
   const handleSaveGrades = (e: React.FormEvent) => {
     e.preventDefault();
-    displayStudents.forEach((s, idx) => {
-      const inputs = gradeInputMap[s.id] || { rawScore: Math.max(50, 85 - idx * 3) };
-      const rawScore = Math.min(100, Math.max(0, inputs.rawScore));
-      const gradeResult = calculateGradeForClass(rawScore, s.className);
+    if (displayStudents.length === 0) return;
 
-      recordMark({
-        examId: 'ex-term-01',
+    const targetExamId = exams[0]?.id || 'term-exam-01';
+    const entries = displayStudents.map((s, idx) => {
+      const existing = getMarksForStudent(s, marks, { deduplicateBySubject: false }).find(
+        (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedGradeSubject.toLowerCase()
+      );
+      const inputs = gradeInputMap[s.id];
+      const fallbackRaw = existing?.totalScore ?? existing?.score ?? Math.max(50, 85 - idx * 3);
+      const rawScore = Math.min(100, Math.max(0, inputs?.rawScore ?? fallbackRaw));
+      const gradeResult = calculateGradeForClass(rawScore, s.className);
+      const autoRemark =
+        rawScore >= 80
+          ? 'Outstanding performance and high diligence'
+          : rawScore >= 70
+          ? 'Good comprehension and steady effort'
+          : rawScore >= 50
+          ? 'Satisfactory progress'
+          : 'Requires remedial attention';
+      const remarkText = inputs?.remarks ?? existing?.remarks ?? existing?.remark ?? autoRemark;
+
+      return {
+        examId: existing?.examId || targetExamId,
         studentId: s.id,
+        admissionNo: s.admissionNo,
         studentName: `${s.firstName} ${s.lastName}`,
         className: s.className,
         subject: selectedGradeSubject,
+        subjectName: selectedGradeSubject,
         score: rawScore,
         totalScore: rawScore,
         maxMarks: 100,
         grade: gradeResult.grade,
         gradePoint: gradeResult.gradePoint,
         interpretation: gradeResult.interpretation,
-        remarks: rawScore >= 80 ? 'Outstanding performance and high diligence' : rawScore >= 70 ? 'Good comprehension and steady effort' : rawScore >= 50 ? 'Satisfactory progress' : 'Requires remedial attention'
-      });
+        remarks: remarkText,
+        remark: remarkText,
+        term: currentTerm,
+        academicYear
+      };
     });
+
+    bulkRecordMarks(entries);
     setGradeSaveSuccess(true);
-    setTimeout(() => setGradeSaveSuccess(false), 3000);
+    setTimeout(() => setGradeSaveSuccess(false), 3500);
   };
 
   const handleCreateReimbursement = (e: React.FormEvent) => {
@@ -790,8 +865,8 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                 </div>
               </div>
               <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-2xl font-black text-slate-900 font-['Outfit']">{marks.length > 0 ? `${totalClassScoreAvg}%` : '—'}</span>
-                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">{marks.length > 0 ? `${marks.length} Assessments` : 'Pending Entries'}</span>
+                <span className="text-2xl font-black text-slate-900 font-['Outfit']">{scopedClassMarks.length > 0 ? `${totalClassScoreAvg}%` : '—'}</span>
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">{scopedClassMarks.length > 0 ? `${scopedClassMarks.length} Assessments` : 'Pending Entries'}</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">{currentTerm} Assessment Overview</p>
             </div>
@@ -1225,18 +1300,26 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-sm text-slate-900">Continuous Assessment & Grade Book</h3>
-                <p className="text-xs text-slate-400">JHS Raw Score Conversion Scheme (80-100 A to Below 50 E)</p>
+                <p className="text-xs text-slate-400">
+                  {isScopeLowerPrimary
+                    ? 'Pre-School & Lower Primary Grading (1ST Distinction to 10TH Fail) • Syncs directly to Report Cards & Parent Portal'
+                    : 'Upper Primary & JHS Numerical Grading (Grade 1 to Grade 8) • Syncs directly to Report Cards & Parent Portal'}
+                </p>
               </div>
               <div className="flex items-center gap-2">
                 <select
                   value={selectedGradeSubject}
-                  onChange={(e) => setSelectedGradeSubject(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedGradeSubject(e.target.value);
+                    setGradeInputMap({});
+                  }}
                   className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-800"
                 >
-                  <option value="Core Mathematics">Core Mathematics</option>
-                  <option value="Integrated Science">Integrated Science</option>
-                  <option value="English Language">English Language</option>
-                  <option value="ICT & Coding">ICT & Coding</option>
+                  {gradeSubjectOptions.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
+                  ))}
                 </select>
                 <button
                   onClick={handleSaveGrades}
@@ -1250,7 +1333,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
             {gradeSaveSuccess && (
               <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 text-emerald-700" />
-                Assessment grades saved successfully for {selectedGradeSubject}!
+                Assessment grades saved & published to Student Profiles and Parent Portal for {selectedGradeSubject}!
               </div>
             )}
 
@@ -1262,38 +1345,58 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                     <th className="py-3 px-3">Roll #</th>
                     <th className="py-3 px-3">Student</th>
                     <th className="py-3 px-3 text-center">Raw Score (0-100)</th>
-                    {isLowerPrimaryOrPreschool(teacherAssignedClass || displayStudents[0]?.className) ? (
+                    {isScopeLowerPrimary ? (
                       <th className="py-3 px-3 text-center">Position</th>
                     ) : (
                       <th className="py-3 px-3 text-center">Grade</th>
                     )}
                     <th className="py-3 px-3">Interpretation</th>
-                    <th className="py-3 px-3 text-right">Remarks</th>
+                    <th className="py-3 px-3">Remarks</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {displayStudents.map((std, idx) => {
-                    const inputs = gradeInputMap[std.id] || {
-                      rawScore: Math.max(50, 85 - idx * 3)
-                    };
-                    const rawScore = Math.min(100, Math.max(0, inputs.rawScore));
+                    const existing = getMarksForStudent(std, marks, { deduplicateBySubject: false }).find(
+                      (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedGradeSubject.toLowerCase()
+                    );
+                    const fallbackScore = existing?.totalScore ?? existing?.score ?? Math.max(50, 85 - idx * 3);
+                    const rawScore = Math.min(100, Math.max(0, gradeInputMap[std.id]?.rawScore ?? fallbackScore));
                     const gradeResult = calculateGradeForClass(rawScore, std.className);
                     const isLower = isLowerPrimaryOrPreschool(std.className);
+                    const autoRemark =
+                      rawScore >= 80
+                        ? 'Outstanding performance and high diligence'
+                        : rawScore >= 70
+                        ? 'Good comprehension and steady effort'
+                        : rawScore >= 50
+                        ? 'Satisfactory progress'
+                        : 'Requires remedial attention';
+                    const remarkVal = gradeInputMap[std.id]?.remarks ?? existing?.remarks ?? existing?.remark ?? '';
 
                     return (
                       <tr key={std.id} className="hover:bg-slate-50/80">
                         <td className="py-3 px-3 font-mono font-bold text-slate-800">{std.rollNo}</td>
-                        <td className="py-3 px-3 font-bold text-slate-900">{std.firstName} {std.lastName}</td>
+                        <td className="py-3 px-3 font-bold text-slate-900">
+                          {std.firstName} {std.lastName}
+                          {existing && (
+                            <span className="ml-2 text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">
+                              Saved
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 px-3 text-center">
                           <input
                             type="number"
                             min="0"
                             max="100"
-                            value={inputs.rawScore}
+                            value={rawScore}
                             onChange={(e) =>
                               setGradeInputMap((prev) => ({
                                 ...prev,
-                                [std.id]: { rawScore: parseInt(e.target.value) || 0 }
+                                [std.id]: {
+                                  ...prev[std.id],
+                                  rawScore: parseInt(e.target.value, 10) || 0
+                                }
                               }))
                             }
                             className="w-20 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-center font-bold text-slate-800 focus:ring-2 focus:ring-emerald-700 outline-none"
@@ -1315,8 +1418,22 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                         <td className="py-3 px-3 font-semibold text-slate-700">
                           {gradeResult.interpretation}
                         </td>
-                        <td className="py-3 px-3 text-right text-slate-500 font-medium italic text-[11px]">
-                          {rawScore >= 80 ? 'Outstanding performance' : rawScore >= 70 ? 'Good comprehension' : 'Satisfactory progress'}
+                        <td className="py-3 px-3">
+                          <input
+                            type="text"
+                            placeholder={autoRemark}
+                            value={remarkVal}
+                            onChange={(e) =>
+                              setGradeInputMap((prev) => ({
+                                ...prev,
+                                [std.id]: {
+                                  rawScore: prev[std.id]?.rawScore ?? rawScore,
+                                  remarks: e.target.value
+                                }
+                              }))
+                            }
+                            className="w-full min-w-[160px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 focus:ring-2 focus:ring-emerald-700 outline-none"
+                          />
                         </td>
                       </tr>
                     );

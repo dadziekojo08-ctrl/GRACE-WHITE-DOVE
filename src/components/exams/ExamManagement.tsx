@@ -42,6 +42,7 @@ import {
   filterStudentsForTeacherScope,
   normalizeClassKey
 } from '../../utils/classAccess';
+import { getMarksForStudent } from '../../utils/markMatching';
 
 export const ExamManagement: React.FC = () => {
   const {
@@ -171,8 +172,8 @@ export const ExamManagement: React.FC = () => {
 
   const handleSaveMarks = () => {
     const newMarks: Omit<MarkEntry, 'id'>[] = classStudents.map((std) => {
-      const existing = marks.find(
-        (m) => m.studentId === std.id && m.subject === selectedSubject && (m.examId === selectedExam || !m.examId)
+      const existing = getMarksForStudent(std, marks, { examId: selectedExam, deduplicateBySubject: false }).find(
+        (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedSubject.toLowerCase()
       );
       const entry = tempScores[std.id];
       const rawScore = entry?.rawScore ?? existing?.totalScore ?? existing?.score ?? 85;
@@ -213,6 +214,7 @@ export const ExamManagement: React.FC = () => {
       return {
         examId: selectedExam,
         studentId: std.id,
+        admissionNo: std.admissionNo,
         studentName: `${std.firstName} ${std.lastName}`,
         className: selectedClass,
         subject: selectedSubject,
@@ -224,12 +226,14 @@ export const ExamManagement: React.FC = () => {
         interpretation: gradeResult.interpretation,
         specialStatus,
         remarks: userRemarks,
-        remark: userRemarks
+        remark: userRemarks,
+        term: currentTerm,
+        academicYear
       };
     });
 
     bulkRecordMarks(newMarks);
-    alert(`Successfully committed marks for ${newMarks.length} students in ${selectedSubject}!`);
+    alert(`Successfully committed marks for ${newMarks.length} students in ${selectedSubject}! Report cards are now live in Student Profiles and the Parent Portal.`);
   };
 
   const fallbackReportStudent: Student = {
@@ -262,217 +266,10 @@ export const ExamManagement: React.FC = () => {
 
   const isStudentLowerPrimary = isLowerPrimaryOrPreschool(currentReportStudent?.className);
   
-  // Marks for this student
-  const rawStudentMarks = marks.filter((m) => m.studentId === currentReportStudent?.id);
-  
-  // Dynamic fallback demo marks matching the student's level
-  const defaultDemoMarksLowerPrimary: MarkEntry[] = [
-    {
-      id: 'demo-lp-1',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Mathematics',
-      score: 94,
-      totalScore: 94,
-      grade: '1ST',
-      gradePoint: 4.0,
-      interpretation: 'DISTINCTION',
-      remarks: 'Brilliant understanding of numbers, addition, and mental math.'
-    },
-    {
-      id: 'demo-lp-2',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'English Language',
-      score: 88,
-      totalScore: 88,
-      grade: '2ND',
-      gradePoint: 3.8,
-      interpretation: 'EXCELLENT',
-      remarks: 'Impressive phonics, reading fluency, and handwriting.'
-    },
-    {
-      id: 'demo-lp-3',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Natural Science',
-      score: 91,
-      totalScore: 91,
-      grade: '2ND',
-      gradePoint: 3.8,
-      interpretation: 'EXCELLENT',
-      remarks: 'Very observant and curious about nature and living things.'
-    },
-    {
-      id: 'demo-lp-4',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Our World Our People',
-      score: 82,
-      totalScore: 82,
-      grade: '3RD',
-      gradePoint: 3.5,
-      interpretation: 'VERY GOOD',
-      remarks: 'Good grasp of family values, community, and civics.'
-    },
-    {
-      id: 'demo-lp-5',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Religious & Moral Education',
-      score: 86,
-      totalScore: 86,
-      grade: '2ND',
-      gradePoint: 3.8,
-      interpretation: 'EXCELLENT',
-      remarks: 'Demonstrates outstanding moral discipline and respect.'
-    },
-    {
-      id: 'demo-lp-6',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Creative Arts & Craft',
-      score: 95,
-      totalScore: 95,
-      grade: '1ST',
-      gradePoint: 4.0,
-      interpretation: 'DISTINCTION',
-      remarks: 'Exceptional artistic expression, coloring, and craft projects.'
-    },
-    {
-      id: 'demo-lp-7',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Computing (ICT)',
-      score: 89,
-      totalScore: 89,
-      grade: '2ND',
-      gradePoint: 3.8,
-      interpretation: 'EXCELLENT',
-      remarks: 'Quick learner with computer mouse and keyboard basics.'
-    },
-    {
-      id: 'demo-lp-8',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'Primary 2 (Grade 2)',
-      subject: 'Ghanaian Language (Twi)',
-      score: 79,
-      totalScore: 79,
-      grade: '3RD',
-      gradePoint: 3.5,
-      interpretation: 'VERY GOOD',
-      remarks: 'Good oral pronunciation and basic vocabulary.'
-    }
-  ];
-
-  const defaultDemoMarksJHS: MarkEntry[] = [
-    {
-      id: 'demo-jhs-1',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'JHS 2 (Grade 8)',
-      subject: 'Mathematics',
-      score: 88,
-      totalScore: 88,
-      grade: 'A',
-      gradePoint: 4.0,
-      interpretation: 'Excellent',
-      remarks: 'Outstanding analytical skills and exemplary problem solving'
-    },
-    {
-      id: 'demo-jhs-2',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'JHS 2 (Grade 8)',
-      subject: 'Integrated Science',
-      score: 78,
-      totalScore: 78,
-      grade: 'B+',
-      gradePoint: 3.5,
-      interpretation: 'Very Good',
-      remarks: 'Very good grasp of experimental principles and theory'
-    },
-    {
-      id: 'demo-jhs-3',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'JHS 2 (Grade 8)',
-      subject: 'English Language',
-      score: 73,
-      totalScore: 73,
-      grade: 'B',
-      gradePoint: 3.0,
-      interpretation: 'Good',
-      remarks: 'Commendable grammar and written expression'
-    },
-    {
-      id: 'demo-jhs-4',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'JHS 2 (Grade 8)',
-      subject: 'Social Studies',
-      score: 67,
-      totalScore: 67,
-      grade: 'C+',
-      gradePoint: 2.5,
-      interpretation: 'Average',
-      remarks: 'Satisfactory grasp of civic concepts; can improve with reading'
-    },
-    {
-      id: 'demo-jhs-5',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'JHS 2 (Grade 8)',
-      subject: 'Computing & ICT',
-      score: 83,
-      totalScore: 83,
-      grade: 'A',
-      gradePoint: 4.0,
-      interpretation: 'Excellent',
-      remarks: 'Exceptional digital aptitude and practical computing skills'
-    },
-    {
-      id: 'demo-jhs-6',
-      examId: selectedExam,
-      studentId: currentReportStudent?.id || 'demo',
-      studentName: `${currentReportStudent?.firstName} ${currentReportStudent?.lastName}`,
-      className: currentReportStudent?.className || 'JHS 2 (Grade 8)',
-      subject: 'French Language',
-      score: 62,
-      totalScore: 62,
-      grade: 'C',
-      gradePoint: 2.0,
-      interpretation: 'Fair',
-      remarks: 'Steady oral communication; requires additional vocabulary practice'
-    }
-  ];
-
-  const studentMarks: MarkEntry[] = rawStudentMarks.length > 0 
-    ? rawStudentMarks 
-    : isStudentLowerPrimary 
-    ? defaultDemoMarksLowerPrimary 
-    : defaultDemoMarksJHS;
+  // Real recorded marks for this student across all filled subjects
+  const studentMarks: MarkEntry[] = getMarksForStudent(currentReportStudent, marks, {
+    deduplicateBySubject: true
+  });
 
   // Calculate Cumulative Stats
   const gpaStats = calculateJHSGPA(
@@ -845,8 +642,8 @@ export const ExamManagement: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {classStudents.map((std) => {
-                    const existing = marks.find(
-                      (m) => m.studentId === std.id && m.subject === selectedSubject
+                    const existing = getMarksForStudent(std, marks, { examId: selectedExam, deduplicateBySubject: false }).find(
+                      (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedSubject.toLowerCase()
                     );
                     const rawSc = tempScores[std.id]?.rawScore ?? existing?.totalScore ?? existing?.score ?? 85;
                     const specialStatus = tempScores[std.id]?.specialStatus ?? (existing?.specialStatus as any) ?? 'None';
@@ -1119,21 +916,21 @@ export const ExamManagement: React.FC = () => {
                 <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
                   <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Overall Position</span>
                   <span className="text-xl print:text-base font-black text-emerald-950 font-['Outfit']">
-                    {averagePositionResult.position}
+                    {studentMarks.length > 0 ? averagePositionResult.position : '—'}
                   </span>
                 </div>
               ) : (
                 <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
                   <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Overall Grade</span>
                   <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
-                    Grade {calculateJHSGrade(averagePercentage).grade}
+                    {studentMarks.length > 0 ? `Grade ${calculateJHSGrade(averagePercentage).grade}` : '—'}
                   </span>
                 </div>
               )}
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
                 <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Average Raw Score</span>
                 <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
-                  {averagePercentage}%
+                  {studentMarks.length > 0 ? `${averagePercentage}%` : '—'}
                 </span>
               </div>
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
@@ -1145,12 +942,17 @@ export const ExamManagement: React.FC = () => {
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
                 <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Overall Standing</span>
                 <span className="text-xs print:text-[8.5pt] font-black text-emerald-800 block mt-0.5">
-                  {isStudentLowerPrimary ? averagePositionResult.interpretation : calculateJHSGrade(averagePercentage).interpretation}
+                  {studentMarks.length > 0
+                    ? isStudentLowerPrimary
+                      ? averagePositionResult.interpretation
+                      : calculateJHSGrade(averagePercentage).interpretation
+                    : 'Pending Marks'}
                 </span>
               </div>
             </div>
 
             {/* 4. Detailed Assessment Breakdown Table */}
+            {studentMarks.length > 0 ? (
             <div className="overflow-x-auto print:overflow-visible print:my-1 flex-1">
               <table className="w-full text-left border-collapse border border-slate-300 text-xs print:text-[8.5pt]">
                 <thead>
@@ -1204,6 +1006,22 @@ export const ExamManagement: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            ) : (
+              <div className="p-8 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+                <Award className="w-8 h-8 text-slate-300 mx-auto" />
+                <h4 className="text-sm font-bold text-slate-800">No Report Card Marks Committed Yet for {currentReportStudent.firstName} {currentReportStudent.lastName}</h4>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Enter and commit subject scores in the Marks Entry & Score Sheet tab. Once committed, the official report card immediately appears here, on the Student Profile, and in the Parent Portal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('marks-entry')}
+                  className="mt-2 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold rounded-xl cursor-pointer print:hidden"
+                >
+                  Go to Marks Entry & Score Sheet
+                </button>
+              </div>
+            )}
 
             {/* ============================================================= */}
             {/* 5. OFFICIAL GRADING CONVERSION SCHEME REFERENCE KEY (FOOTER) */}

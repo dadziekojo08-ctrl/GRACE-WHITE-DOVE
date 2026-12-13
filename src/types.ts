@@ -324,6 +324,7 @@ export interface MarkEntry {
   id: string;
   examId: string;
   studentId: string;
+  admissionNo?: string;
   studentName: string;
   className: string;
   subject: string;
@@ -339,6 +340,9 @@ export interface MarkEntry {
   specialStatus?: 'None' | 'IC' | 'Audit';
   remark?: string;
   remarks?: string;
+  term?: string;
+  academicYear?: string;
+  recordedAt?: string;
 }
 
 export interface TimetableEntry {

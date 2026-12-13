@@ -1,5 +1,6 @@
 import { Student, MarkEntry, Exam } from '../types';
 import { isLowerPrimaryOrPreschool, calculateGradeForClass } from './jhsGrading';
+import { getMarksForStudent } from './markMatching';
 
 export interface TermAcademicPerformance {
   term: 'Term 1' | 'Term 2' | 'Term 3';
@@ -124,7 +125,7 @@ export function calculateStudentThreeTermsProgress(
   const baseModifier = (seed % 19) - 7; // -7 to +11
 
   // Extract real recorded marks for this student
-  const studentMarks = allMarks.filter((m) => m.studentId === student.id);
+  const studentMarks = getMarksForStudent(student, allMarks, { deduplicateBySubject: false });
 
   // Group marks by term if associated with exams
   const term1Marks: MarkEntry[] = [];

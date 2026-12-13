@@ -74,6 +74,7 @@ import {
 } from '../utils/teacherAssignment';
 
 import { getInvoiceFinancialBreakdown } from '../utils/feeBreakdown';
+import { buildDeterministicMarkId } from '../utils/markMatching';
 
 interface SchoolContextType {
   // Cloud Sync Status
@@ -306,6 +307,54 @@ function mergeCollection<T extends { id: string }>(localList: T[], cloudList: T[
       map.set(item.id, item);
     }
   });
+  return Array.from(map.values());
+}
+
+function mergeMarksPreferringNewest(localList: MarkEntry[], cloudList: MarkEntry[], preferCloudOnTie = false): MarkEntry[] {
+  if (!cloudList || cloudList.length === 0) return localList || [];
+  if (!localList || localList.length === 0) return cloudList || [];
+
+  const map = new Map<string, MarkEntry>();
+  const getLogicalKey = (m: MarkEntry) =>
+    `${(m.examId || '').toLowerCase()}_${(m.studentId || '').toLowerCase()}_${(m.subject || m.subjectName || '').toLowerCase()}`;
+
+  const logicalToId = new Map<string, string>();
+
+  localList.forEach(item => {
+    if (item && item.id) {
+      map.set(item.id, item);
+      logicalToId.set(getLogicalKey(item), item.id);
+    }
+  });
+
+  cloudList.forEach(cloudItem => {
+    if (!cloudItem || !cloudItem.id) return;
+    const logicalKey = getLogicalKey(cloudItem);
+    const existingId = map.has(cloudItem.id) ? cloudItem.id : logicalToId.get(logicalKey);
+    if (!existingId) {
+      map.set(cloudItem.id, cloudItem);
+      logicalToId.set(logicalKey, cloudItem.id);
+      return;
+    }
+
+    const localItem = map.get(existingId);
+    if (!localItem) {
+      map.set(cloudItem.id, cloudItem);
+      return;
+    }
+
+    const localTs = localItem.recordedAt ? Date.parse(localItem.recordedAt) : 0;
+    const cloudTs = cloudItem.recordedAt ? Date.parse(cloudItem.recordedAt) : 0;
+
+    if (cloudTs > localTs || (preferCloudOnTie && cloudTs >= localTs)) {
+      if (existingId !== cloudItem.id) {
+        map.delete(existingId);
+      }
+      map.set(cloudItem.id, cloudItem);
+      logicalToId.set(logicalKey, cloudItem.id);
+    }
+  });
+
   return Array.from(map.values());
 }
 
@@ -774,8 +823,11 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
 
         setMarks(prev => {
-          const merged = mergeCollection(prev, cloudMarks);
+          const merged = mergeMarksPreferringNewest(prev, cloudMarks, false);
           saveStorage('marks', merged);
+          if (merged.length > cloudMarks.length) {
+            batchSaveCollectionToFirestore('marks', merged);
+          }
           return merged;
         });
 
@@ -1026,6 +1078,59 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   };
 
+  const refreshAcademicAndFeeRecords = async (preferCloud = true) => {
+    if (checkIsQuotaExceeded()) return;
+    try {
+      const [cloudStudents, cloudMarks, cloudExams, cloudInvoices, cloudPayments] = await Promise.all([
+        fetchCollectionFromFirestore<Student>('students'),
+        fetchCollectionFromFirestore<MarkEntry>('marks'),
+        fetchCollectionFromFirestore<Exam>('exams'),
+        fetchCollectionFromFirestore<Invoice>('invoices'),
+        fetchCollectionFromFirestore<Payment>('payments')
+      ]);
+
+      if (cloudStudents.length > 0) {
+        setStudents(prev => {
+          const merged = mergeCollection(prev, cloudStudents);
+          saveStorage('students', merged);
+          return merged;
+        });
+      }
+      if (cloudMarks.length > 0) {
+        setMarks(prev => {
+          const merged = mergeMarksPreferringNewest(prev, cloudMarks, preferCloud);
+          saveStorage('marks', merged);
+          return merged;
+        });
+      }
+      if (cloudExams.length > 0) {
+        setExams(prev => {
+          const merged = mergeCollection(prev, cloudExams);
+          saveStorage('exams', merged);
+          return merged;
+        });
+      }
+      const invoicesCleared = localStorage.getItem('gwd_invoices_cleared_at');
+      if (!invoicesCleared && cloudInvoices.length > 0) {
+        setInvoices(prev => {
+          const merged = mergeCollection(prev, cloudInvoices);
+          saveStorage('invoices', merged);
+          return merged;
+        });
+      }
+      const paymentsCleared = localStorage.getItem('gwd_payments_cleared_at');
+      if (!paymentsCleared && cloudPayments.length > 0) {
+        setPayments(prev => {
+          const merged = mergeCollection(prev, cloudPayments);
+          saveStorage('payments', merged);
+          return merged;
+        });
+      }
+    } catch {
+      // Quietly continue using cached state
+    }
+  };
+
   // Auth Operations
   const login = async (identifier: string, password?: string, overrideRole?: Role): Promise<{ success: boolean; message?: string }> => {
     // Simulate brief secure handshake
@@ -1033,14 +1138,33 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const cleanInput = identifier.trim().toLowerCase();
 
+    const findStudentMatch = (studentList: Student[]) =>
+      studentList.find(s =>
+        s.id.toLowerCase() === cleanInput ||
+        s.admissionNo.toLowerCase() === cleanInput ||
+        (s.rollNo && s.rollNo.toLowerCase() === cleanInput) ||
+        (cleanInput.startsWith('adm') && s.admissionNo.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanInput.replace(/[^a-z0-9]/g, '')) ||
+        (cleanInput.startsWith('gwd') && s.admissionNo.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanInput.replace(/[^a-z0-9]/g, ''))
+      );
+
     // 1. Check if identifier is a Student ID or Admission No for Parent login
-    const matchedStudent = students.find(s =>
-      s.id.toLowerCase() === cleanInput ||
-      s.admissionNo.toLowerCase() === cleanInput ||
-      (s.rollNo && s.rollNo.toLowerCase() === cleanInput) ||
-      (cleanInput.startsWith('adm') && s.admissionNo.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanInput.replace(/[^a-z0-9]/g, '')) ||
-      (cleanInput.startsWith('gwd') && s.admissionNo.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanInput.replace(/[^a-z0-9]/g, ''))
-    );
+    let activeStudentsPool = students;
+    let matchedStudent = findStudentMatch(activeStudentsPool);
+
+    // If not found locally (e.g. newly enrolled on another device), fetch fresh students from cloud
+    if (!matchedStudent && !checkIsQuotaExceeded()) {
+      try {
+        const freshStudents = await fetchCollectionFromFirestore<Student>('students');
+        if (freshStudents.length > 0) {
+          activeStudentsPool = mergeCollection(students, freshStudents);
+          setStudents(activeStudentsPool);
+          saveStorage('students', activeStudentsPool);
+          matchedStudent = findStudentMatch(activeStudentsPool);
+        }
+      } catch {
+        // Fallback silently
+      }
+    }
 
     // Also check pending/reviewed admissions
     const matchedAdmission = !matchedStudent ? admissions.find(a =>
@@ -1081,6 +1205,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           message: `Invalid password. For student ${studentName} (${admissionNo}), please enter your registered guardian phone number (e.g. ${guardianPhone}).`
         };
       }
+
+      // Immediately pull latest report card marks, exams, invoices, and payments for Parent Portal
+      await refreshAcademicAndFeeRecords(true);
 
       const parentUser: AuthUser = {
         id: `usr-parent-${studentId}`,
@@ -1266,6 +1393,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveStorage('currentUser', updatedUser);
     saveStorage('isAuthenticated', true);
     logAuditAction('USER_LOGIN', 'Authentication', `User signed in successfully: ${updatedUser.username || updatedUser.email} [${updatedUser.role}]`);
+    void refreshAcademicAndFeeRecords(true);
 
     return { success: true, message: `Welcome back, ${updatedUser.name}!` };
   };
@@ -2824,7 +2952,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Exams & Marks
   const addExam = (exam: Omit<Exam, 'id'>) => {
     const newExam: Exam = { ...exam, id: `ex-${Date.now()}` };
-    setExams(prev => [newExam, ...prev]);
+    setExams(prev => {
+      const next = [newExam, ...prev];
+      saveStorage('exams', next);
+      return next;
+    });
+    saveDocumentToFirestore('exams', newExam);
     logAuditAction('EXAM_SCHEDULED', 'Exam Management', `Scheduled examination: ${exam.title}`);
   };
 
@@ -2845,26 +2978,97 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const addExamSchedule = (schedule: Omit<ExamSchedule, 'id'>) => {
-    const newSch: ExamSchedule = { ...schedule, id: `exs-${Date.now()}` };
-    setExamSchedules(prev => [...prev, newSch]);
+    const newSch: ExamSchedule = { ...schedule, id: `exs-${Date.now()}-${Math.random().toString(36).substring(2, 6)}` };
+    setExamSchedules(prev => {
+      const next = [...prev, newSch];
+      saveStorage('examSchedules', next);
+      return next;
+    });
+    saveDocumentToFirestore('examSchedules', newSch);
   };
 
   const recordMark = (mark: Omit<MarkEntry, 'id'>) => {
-    const id = `mrk-${Date.now()}`;
+    const matchedStudent = students.find(
+      s => s.id === mark.studentId || (mark.admissionNo && s.admissionNo === mark.admissionNo)
+    );
+    const existingMark = marks.find(
+      m =>
+        (m.examId || 'term-exam-01').toLowerCase() === (mark.examId || 'term-exam-01').toLowerCase() &&
+        m.studentId === mark.studentId &&
+        (m.subject || '').toLowerCase() === (mark.subject || '').toLowerCase()
+    );
+    const id = existingMark?.id || buildDeterministicMarkId(mark.examId || 'term-exam-01', mark.studentId, mark.subject);
+    const enrichedMark: MarkEntry = {
+      ...mark,
+      id,
+      admissionNo: mark.admissionNo || matchedStudent?.admissionNo,
+      term: mark.term || currentTerm,
+      academicYear: mark.academicYear || academicYear,
+      recordedAt: new Date().toISOString()
+    };
+
     setMarks(prev => {
-      const filtered = prev.filter(m => !(m.examId === mark.examId && m.studentId === mark.studentId && m.subject === mark.subject));
-      return [...filtered, { ...mark, id }];
+      const filtered = prev.filter(
+        m =>
+          m.id !== id &&
+          !(
+            (m.examId || 'term-exam-01').toLowerCase() === (enrichedMark.examId || 'term-exam-01').toLowerCase() &&
+            m.studentId === enrichedMark.studentId &&
+            (m.subject || '').toLowerCase() === (enrichedMark.subject || '').toLowerCase()
+          )
+      );
+      const next = [...filtered, enrichedMark];
+      saveStorage('marks', next);
+      return next;
     });
+    saveDocumentToFirestore('marks', enrichedMark);
   };
 
   const bulkRecordMarks = (newMarks: Omit<MarkEntry, 'id'>[]) => {
-    setMarks(prev => {
-      const keySet = new Set(newMarks.map(m => `${m.examId}_${m.studentId}_${m.subject}`));
-      const filtered = prev.filter(m => !keySet.has(`${m.examId}_${m.studentId}_${m.subject}`));
-      const formatted = newMarks.map(m => ({ ...m, id: `mrk-${Date.now()}-${Math.random().toString(36).substring(7)}` }));
-      return [...filtered, ...formatted];
+    const nowIso = new Date().toISOString();
+    const formattedMap = new Map<string, MarkEntry>();
+
+    newMarks.forEach((m) => {
+      const matchedStudent = students.find(
+        s => s.id === m.studentId || (m.admissionNo && s.admissionNo === m.admissionNo)
+      );
+      const existingMark = marks.find(
+        em =>
+          (em.examId || 'term-exam-01').toLowerCase() === (m.examId || 'term-exam-01').toLowerCase() &&
+          em.studentId === m.studentId &&
+          (em.subject || '').toLowerCase() === (m.subject || '').toLowerCase()
+      );
+      const id = existingMark?.id || buildDeterministicMarkId(m.examId || 'term-exam-01', m.studentId, m.subject);
+      const enriched: MarkEntry = {
+        ...m,
+        id,
+        admissionNo: m.admissionNo || matchedStudent?.admissionNo,
+        term: m.term || currentTerm,
+        academicYear: m.academicYear || academicYear,
+        recordedAt: nowIso
+      };
+      formattedMap.set(id, enriched);
     });
-    logAuditAction('MARKS_ENTERED', 'Exam Management', `Recorded marks for ${newMarks.length} subject entries`);
+
+    const formatted = Array.from(formattedMap.values());
+
+    setMarks(prev => {
+      const idSet = new Set(formatted.map(m => m.id));
+      const keySet = new Set(
+        formatted.map(m => `${(m.examId || 'term-exam-01').toLowerCase()}_${m.studentId}_${(m.subject || '').toLowerCase()}`)
+      );
+      const filtered = prev.filter(
+        m =>
+          !idSet.has(m.id) &&
+          !keySet.has(`${(m.examId || 'term-exam-01').toLowerCase()}_${m.studentId}_${(m.subject || '').toLowerCase()}`)
+      );
+      const next = [...filtered, ...formatted];
+      saveStorage('marks', next);
+      return next;
+    });
+
+    batchSaveCollectionToFirestore('marks', formatted);
+    logAuditAction('MARKS_ENTERED', 'Exam Management', `Recorded marks for ${formatted.length} subject entries`);
   };
 
   // Timetable
