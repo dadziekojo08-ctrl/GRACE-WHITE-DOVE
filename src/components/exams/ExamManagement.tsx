@@ -691,15 +691,11 @@ export const ExamManagement: React.FC = () => {
                     <th className="py-3 px-3">Student Name</th>
                     <th className="py-3 px-3">Admission #</th>
                     <th className="py-3 px-3 text-center font-black text-slate-900">Raw Score (0 - 100)</th>
-                    {isCurrentClassLowerPrimary ? (
-                      <th className="py-3 px-3 text-center">Position</th>
-                    ) : (
-                      <th className="py-3 px-3 text-center">Grade</th>
-                    )}
+                    <th className="py-3 px-3 text-center">Subject Grade</th>
                     <th className="py-3 px-3">Interpretation</th>
                     <th className="py-3 px-3">Status</th>
-                    <th className="py-3 px-3 text-center">Total Raw Score</th>
-                    <th className="py-3 px-3 text-center">Class Pos.</th>
+                    <th className="py-3 px-3 text-center">Compiled Raw Score</th>
+                    <th className="py-3 px-3 text-center">Overall Pos.</th>
                     <th className="py-3 px-3">Remarks / Appraisal</th>
                   </tr>
                 </thead>
@@ -886,7 +882,6 @@ export const ExamManagement: React.FC = () => {
                 assessed.length > 0
                   ? Math.round((assessed.reduce((s, e) => s + e.totalRawScore, 0) / assessed.length) * 10) / 10
                   : 0;
-              const isLowerCls = isLowerPrimaryOrPreschool(clsName);
 
               return (
                 <div
@@ -928,15 +923,14 @@ export const ExamManagement: React.FC = () => {
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-100 text-slate-700 uppercase text-[10px] tracking-wider font-bold border-b border-slate-200">
-                          <th className="py-3 px-3 text-center w-20">Position</th>
+                          <th className="py-3 px-3 text-center w-24">Overall Position</th>
                           <th className="py-3 px-3 w-16">Roll #</th>
                           <th className="py-3 px-3">Student Name</th>
                           <th className="py-3 px-3">Admission #</th>
                           <th className="py-3 px-3 text-center">Subjects</th>
-                          <th className="py-3 px-3 text-center">Total Raw Score</th>
+                          <th className="py-3 px-3 text-center">Compiled Raw Score</th>
                           <th className="py-3 px-3 text-center">Average (%)</th>
-                          <th className="py-3 px-3 text-center">{isLowerCls ? 'Tier' : 'Grade'}</th>
-                          <th className="py-3 px-3">Standing</th>
+                          <th className="py-3 px-3">Overall Standing</th>
                           <th className="py-3 px-3 text-right print:hidden">Action</th>
                         </tr>
                       </thead>
@@ -994,19 +988,6 @@ export const ExamManagement: React.FC = () => {
                             </td>
                             <td className="py-3 px-3 text-center font-mono font-bold text-slate-800">
                               {entry.scoredSubjectsCount > 0 ? `${entry.averageScore}%` : '—'}
-                            </td>
-                            <td className="py-3 px-3 text-center">
-                              {entry.gradeResult ? (
-                                <span
-                                  className={`px-2 py-0.5 rounded font-black text-[11px] border ${entry.gradeResult.badgeClass}`}
-                                >
-                                  {isLowerCls
-                                    ? entry.gradeResult.position || entry.gradeResult.grade
-                                    : `Grade ${entry.gradeResult.grade}`}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">—</span>
-                              )}
                             </td>
                             <td className="py-3 px-3 font-semibold text-slate-700">
                               {entry.gradeResult?.interpretation || 'Pending Marks'}
@@ -1171,6 +1152,7 @@ export const ExamManagement: React.FC = () => {
                 student={currentReportStudent}
                 marks={marks}
                 exams={exams}
+                students={students}
                 academicYear={academicYear}
                 showCardWrapper={true}
               />
@@ -1242,18 +1224,18 @@ export const ExamManagement: React.FC = () => {
             {/* 3. Academic KPI Banner */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 print:gap-1.5 shrink-0 print:my-1">
               <div className="bg-amber-50 border border-amber-300 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-amber-900 block">Class Position</span>
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-amber-900 block">Overall Position</span>
                 <span className="text-xl print:text-base font-black text-emerald-950 font-['Outfit']">
                   {reportStudentRanking.rank !== null ? reportStudentRanking.shortPositionLabel : '—'}
                 </span>
                 {reportStudentRanking.rank !== null && (
                   <span className="block text-[9px] font-semibold text-amber-800">
-                    {reportStudentRanking.assessedCount} assessed in class
+                    Compiled raw score ({reportStudentRanking.assessedCount} ranked)
                   </span>
                 )}
               </div>
               <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Total Raw Score</span>
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Compiled Raw Score</span>
                 <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
                   {studentMarks.length > 0
                     ? `${reportStudentRanking.totalRawScore}/${reportStudentRanking.maxPossibleScore}`
@@ -1261,22 +1243,23 @@ export const ExamManagement: React.FC = () => {
                 </span>
               </div>
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Average Raw Score</span>
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Average Score</span>
                 <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
                   {studentMarks.length > 0 ? `${averagePercentage}%` : '—'}
                 </span>
               </div>
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
                 <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">
-                  {isStudentLowerPrimary ? 'Tier & Standing' : 'Grade & Standing'}
+                  Overall Standing
                 </span>
                 <span className="text-xs print:text-[8.5pt] font-black text-emerald-800 block mt-0.5">
-                  {studentMarks.length > 0
-                    ? isStudentLowerPrimary
-                      ? `${averagePositionResult.position} • ${averagePositionResult.interpretation}`
-                      : `Grade ${calculateJHSGrade(averagePercentage).grade} • ${calculateJHSGrade(averagePercentage).interpretation}`
-                    : 'Pending Marks'}
+                  {studentMarks.length > 0 ? averagePositionResult.interpretation : 'Pending Marks'}
                 </span>
+                {studentMarks.length > 0 && (
+                  <span className="block text-[9px] font-semibold text-slate-500">
+                    {studentMarks.length} Subject(s)
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1288,11 +1271,7 @@ export const ExamManagement: React.FC = () => {
                   <tr className="bg-emerald-950 text-white uppercase text-[9.5px] print:text-[8pt] tracking-wider font-bold">
                     <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900">Subject Name</th>
                     <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900 text-center">Raw Score</th>
-                    {isStudentLowerPrimary ? (
-                      <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900 text-center">Position</th>
-                    ) : (
-                      <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900 text-center">Grade</th>
-                    )}
+                    <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900 text-center">Subject Grade</th>
                     <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900 text-center">Interpretation</th>
                     <th className="py-2 px-2.5 print:py-1.5 print:px-2 border border-emerald-900">Teacher's Remarks</th>
                   </tr>

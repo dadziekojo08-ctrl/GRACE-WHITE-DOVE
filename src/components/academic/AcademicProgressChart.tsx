@@ -31,6 +31,7 @@ import {
 
 interface AcademicProgressChartProps {
   student: Student | null | undefined;
+  students?: Student[];
   marks?: MarkEntry[];
   exams?: Exam[];
   academicYear?: string;
@@ -42,6 +43,7 @@ interface AcademicProgressChartProps {
 
 export const AcademicProgressChart: React.FC<AcademicProgressChartProps> = ({
   student,
+  students = [],
   marks = [],
   exams = [],
   academicYear = '2025/2026',
@@ -56,7 +58,8 @@ export const AcademicProgressChart: React.FC<AcademicProgressChartProps> = ({
     student,
     marks,
     exams,
-    academicYear
+    academicYear,
+    students
   );
 
   if (!student || !progressData) {
@@ -98,8 +101,10 @@ export const AcademicProgressChart: React.FC<AcademicProgressChartProps> = ({
             <span className="font-bold text-emerald-300">{data.position}</span>
           </div>
           <div className="flex justify-between items-center text-slate-300 pt-1 border-t border-white/10 text-[11px]">
-            <span>Grade & Standing:</span>
-            <span className="font-bold text-amber-300">{data.grade} ({data.gpaOrStanding})</span>
+            <span>Overall Standing:</span>
+            <span className="font-bold text-amber-300">
+              {data.grade === data.gpaOrStanding ? data.gpaOrStanding : `${data.grade} (${data.gpaOrStanding})`}
+            </span>
           </div>
         </div>
       );

@@ -1350,14 +1350,10 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                     <th className="py-3 px-3">Roll #</th>
                     <th className="py-3 px-3">Student</th>
                     <th className="py-3 px-3 text-center">Raw Score (0-100)</th>
-                    {isScopeLowerPrimary ? (
-                      <th className="py-3 px-3 text-center">Position</th>
-                    ) : (
-                      <th className="py-3 px-3 text-center">Grade</th>
-                    )}
+                    <th className="py-3 px-3 text-center">Subject Grade</th>
                     <th className="py-3 px-3">Interpretation</th>
-                    <th className="py-3 px-3 text-center">Total Raw Score</th>
-                    <th className="py-3 px-3 text-center">Class Pos.</th>
+                    <th className="py-3 px-3 text-center">Compiled Raw Score</th>
+                    <th className="py-3 px-3 text-center">Overall Pos.</th>
                     <th className="py-3 px-3">Remarks</th>
                   </tr>
                 </thead>
@@ -1500,7 +1496,6 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                 {distinctClasses.map((clsName) => {
                   const leaderboard = getClassRawScoreLeaderboard(clsName, students, marks);
                   const assessed = leaderboard.filter((e) => e.scoredSubjectsCount > 0);
-                  const isLowerCls = isLowerPrimaryOrPreschool(clsName);
 
                   return (
                     <div key={clsName} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -1524,13 +1519,12 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                         <table className="w-full text-left text-xs">
                           <thead>
                             <tr className="bg-slate-50 text-slate-500 font-bold border-y border-slate-100 text-[10px] uppercase">
-                              <th className="py-2.5 px-3 text-center w-20">Position</th>
+                              <th className="py-2.5 px-3 text-center w-24">Overall Position</th>
                               <th className="py-2.5 px-3">Student</th>
                               <th className="py-2.5 px-3 text-center">Subjects</th>
-                              <th className="py-2.5 px-3 text-center">Total Raw Score</th>
+                              <th className="py-2.5 px-3 text-center">Compiled Raw Score</th>
                               <th className="py-2.5 px-3 text-center">Average (%)</th>
-                              <th className="py-2.5 px-3 text-center">{isLowerCls ? 'Tier' : 'Grade'}</th>
-                              <th className="py-2.5 px-3">Standing</th>
+                              <th className="py-2.5 px-3">Overall Standing</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -1576,15 +1570,6 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                                 </td>
                                 <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-800">
                                   {entry.scoredSubjectsCount > 0 ? `${entry.averageScore}%` : '—'}
-                                </td>
-                                <td className="py-2.5 px-3 text-center">
-                                  {entry.gradeResult ? (
-                                    <span className={`px-2 py-0.5 rounded text-[10px] font-black border ${entry.gradeResult.badgeClass}`}>
-                                      {isLowerCls ? entry.gradeResult.position || entry.gradeResult.grade : `Grade ${entry.gradeResult.grade}`}
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-400">—</span>
-                                  )}
                                 </td>
                                 <td className="py-2.5 px-3 font-semibold text-slate-700">
                                   {entry.gradeResult?.interpretation || 'Pending Marks'}

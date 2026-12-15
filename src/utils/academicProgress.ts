@@ -1,6 +1,7 @@
 import { Student, MarkEntry, Exam } from '../types';
 import { isLowerPrimaryOrPreschool, calculateGradeForClass } from './jhsGrading';
 import { getMarksForStudent } from './markMatching';
+import { calculateStudentClassRanking } from './classRanking';
 
 export interface TermAcademicPerformance {
   term: 'Term 1' | 'Term 2' | 'Term 3';
@@ -115,7 +116,8 @@ export function calculateStudentThreeTermsProgress(
   student: Student | null | undefined,
   allMarks: MarkEntry[] = [],
   allExams: Exam[] = [],
-  currentAcademicYear = '2025/2026'
+  currentAcademicYear = '2025/2026',
+  allStudents: Student[] = []
 ): StudentThreeTermsProgress | null {
   if (!student) return null;
 
@@ -205,10 +207,26 @@ export function calculateStudentThreeTermsProgress(
 
     const highestInClass = Math.min(99, Math.max(studentAverage, Math.round(studentAverage + 6.5)));
 
-    // Position derivation
-    const rawPos = Math.max(1, Math.min(38, Math.round(38 - (studentAverage / 100) * 36)));
-    const suffix = rawPos === 1 ? 'st' : rawPos === 2 ? 'nd' : rawPos === 3 ? 'rd' : 'th';
-    const position = `${rawPos}${suffix} / 38`;
+    // Position derivation strictly from compiled raw score ranking within the student's class when marks/students are available
+    let position = '—';
+    if (allStudents.length > 0 && marksToUse.length > 0) {
+      const termMarksPool = allMarks.filter((m) => {
+        const exam = allExams.find((e) => e.id === m.examId);
+        const term = (exam?.term || m.term || '').toLowerCase();
+        if (termName === 'Term 1') return term.includes('1');
+        if (termName === 'Term 2') return term.includes('2');
+        return term.includes('3') || term === '';
+      });
+      const classRank = calculateStudentClassRanking(
+        student,
+        allStudents,
+        termMarksPool.length > 0 ? termMarksPool : allMarks
+      );
+      position = classRank.rank !== null ? classRank.shortPositionLabel : '—';
+    } else if (allStudents.length > 0 && studentMarks.length > 0 && idx === 2) {
+      const classRank = calculateStudentClassRanking(student, allStudents, allMarks);
+      position = classRank.rank !== null ? classRank.shortPositionLabel : '—';
+    }
 
     const overallGradeResult = calculateGradeForClass(studentAverage, student.className, 'None');
 
@@ -220,7 +238,7 @@ export function calculateStudentThreeTermsProgress(
       classAverage,
       highestInClass,
       position,
-      grade: overallGradeResult.grade,
+      grade: isLower ? overallGradeResult.interpretation : `Grade ${overallGradeResult.grade}`,
       gpaOrStanding: isLower ? overallGradeResult.interpretation : `GPA ${overallGradeResult.gradePoint.toFixed(1)}`,
       subjectsAssessed: subjectScores.length,
       subjectScores

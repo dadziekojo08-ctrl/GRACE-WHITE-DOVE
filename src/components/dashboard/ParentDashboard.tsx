@@ -345,7 +345,7 @@ export const ParentDashboard: React.FC = () => {
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Academic Position &amp; Score</span>
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Overall Position &amp; Score</span>
               <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center">
                 <Award className="w-4 h-4" />
               </div>
@@ -357,7 +357,7 @@ export const ParentDashboard: React.FC = () => {
                 </span>
                 {wardMarks.length > 0 && (
                   <span className="text-[11px] font-black px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
-                    Raw: {wardClassRanking.totalRawScore}/{wardClassRanking.maxPossibleScore}
+                    Compiled: {wardClassRanking.totalRawScore}/{wardClassRanking.maxPossibleScore}
                   </span>
                 )}
               </div>
@@ -370,7 +370,7 @@ export const ParentDashboard: React.FC = () => {
           </div>
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
             <span className="text-[10px] font-bold text-slate-500">
-              {wardClassRanking.rank !== null ? `Position in ${ward.className}` : 'Terminal Report'}
+              {wardClassRanking.rank !== null ? `Compiled raw score rank in ${ward.className}` : 'Terminal Report'}
             </span>
             <button
               onClick={() => setActiveTab('my-child')}
@@ -462,7 +462,7 @@ export const ParentDashboard: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                   <div className="bg-amber-50 border border-amber-300 rounded-xl p-2">
                     <span className="text-[10px] font-bold uppercase text-amber-900 block">
-                      Class Position
+                      Overall Position
                     </span>
                     <span className="text-sm font-black text-emerald-950">
                       {wardClassRanking.rank !== null ? wardClassRanking.shortPositionLabel : '—'}
@@ -470,7 +470,7 @@ export const ParentDashboard: React.FC = () => {
                   </div>
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2">
                     <span className="text-[10px] font-bold uppercase text-emerald-800 block">
-                      Total Raw Score
+                      Compiled Raw Score
                     </span>
                     <span className="text-sm font-black font-mono text-emerald-950">
                       {wardClassRanking.totalRawScore}/{wardClassRanking.maxPossibleScore}
@@ -481,7 +481,7 @@ export const ParentDashboard: React.FC = () => {
                     <span className="text-sm font-black font-mono text-slate-900">{averageScore}%</span>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-2">
-                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Standing</span>
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Overall Standing</span>
                     <span className="text-[11px] font-black text-emerald-900">{wardOverallEval.interpretation}</span>
                   </div>
                 </div>
@@ -492,11 +492,7 @@ export const ParentDashboard: React.FC = () => {
                       <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px]">
                         <th className="pb-2.5">Subject</th>
                         <th className="pb-2.5 text-center">Raw Score</th>
-                        {isWardLowerPrimary ? (
-                          <th className="pb-2.5 text-center">Position</th>
-                        ) : (
-                          <th className="pb-2.5 text-center">Grade</th>
-                        )}
+                        <th className="pb-2.5 text-center">Subject Grade</th>
                         <th className="pb-2.5 text-center">Interpretation</th>
                         <th className="pb-2.5">Teacher&apos;s Remarks</th>
                       </tr>

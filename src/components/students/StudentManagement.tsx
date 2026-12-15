@@ -1069,7 +1069,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                               <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-center">
                                 <span className="text-[10px] font-bold uppercase text-amber-900 block">
-                                  Class Position
+                                  Overall Position
                                 </span>
                                 <span className="text-base font-black text-emerald-950">
                                   {studentClassRanking.rank !== null
@@ -1078,13 +1078,13 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                                 </span>
                                 {studentClassRanking.rank !== null && (
                                   <span className="block text-[9px] text-amber-800 font-semibold">
-                                    {studentClassRanking.assessedCount} assessed in class
+                                    Compiled raw score ({studentClassRanking.assessedCount} ranked)
                                   </span>
                                 )}
                               </div>
                               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
                                 <span className="text-[10px] font-bold uppercase text-emerald-800 block">
-                                  Total Raw Score
+                                  Compiled Raw Score
                                 </span>
                                 <span className="text-base font-black font-mono text-emerald-950">
                                   {studentClassRanking.totalRawScore}/{studentClassRanking.maxPossibleScore}
@@ -1100,12 +1100,13 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                               </div>
                               <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
                                 <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                                  {isLower ? 'Tier & Standing' : 'Grade & Standing'}
+                                  Overall Standing
                                 </span>
                                 <span className="text-xs font-black text-emerald-900 block mt-0.5">
-                                  {isLower
-                                    ? `${(overallEval as any).position || overallEval.grade} • ${overallEval.interpretation}`
-                                    : `Grade ${overallEval.grade} • ${overallEval.interpretation}`}
+                                  {overallEval.interpretation}
+                                </span>
+                                <span className="block text-[9px] text-slate-500 font-semibold">
+                                  {studentReportMarks.length} Subject(s)
                                 </span>
                               </div>
                             </div>
@@ -1116,9 +1117,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                                   <tr>
                                     <th className="py-2 px-3">Subject</th>
                                     <th className="py-2 px-3 text-center">Score</th>
-                                    <th className="py-2 px-3 text-center">
-                                      {isLower ? 'Position' : 'Grade'}
-                                    </th>
+                                    <th className="py-2 px-3 text-center">Subject Grade</th>
                                     <th className="py-2 px-3 text-center">Interpretation</th>
                                     <th className="py-2 px-3">Teacher&apos;s Remarks</th>
                                   </tr>
@@ -1205,6 +1204,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                       student={activeStudentProfile}
                       marks={marks}
                       exams={exams}
+                      students={students}
                       academicYear={academicYear}
                       showCardWrapper={true}
                     />
