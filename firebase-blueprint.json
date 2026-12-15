@@ -170,6 +170,42 @@
         "recordedAt": { "type": "string" }
       },
       "required": ["id", "examId", "studentId", "studentName", "className", "subject", "score", "grade"]
+    },
+    "StudentReportAppraisal": {
+      "title": "StudentReportAppraisal",
+      "description": "Class teacher manual general appraisal and 3rd-term promotion record per student and term",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "admissionNo": { "type": "string" },
+        "studentName": { "type": "string" },
+        "className": { "type": "string" },
+        "term": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "generalAppraisal": { "type": "string" },
+        "conduct": { "type": "string" },
+        "headOfSchoolRemark": { "type": "string" },
+        "promotionStatus": { "type": "string" },
+        "promotedFromClass": { "type": "string" },
+        "promotedToClass": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "studentId", "studentName", "className", "term", "academicYear", "generalAppraisal", "updatedAt"]
+    },
+    "SchoolSetting": {
+      "title": "SchoolSetting",
+      "description": "Active academic year and term configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "currentTerm": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "currentTerm"]
     }
   },
   "firestore": {
@@ -204,6 +240,14 @@
     "/marks/{markId}": {
       "schema": "MarkEntry",
       "description": "Student report card marks and teacher remarks"
+    },
+    "/reportAppraisals/{appraisalId}": {
+      "schema": "StudentReportAppraisal",
+      "description": "Class teacher general appraisals and promotion records per term"
+    },
+    "/settings/{settingId}": {
+      "schema": "SchoolSetting",
+      "description": "School academic year and term settings"
     }
   }
 }

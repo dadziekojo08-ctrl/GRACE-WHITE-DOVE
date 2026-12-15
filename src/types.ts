@@ -66,6 +66,36 @@ export interface Student {
   manualArrears?: number;
   joinedDate: string;
   enrollmentDate?: string;
+  promotionStatus?: 'Promoted' | 'Retained' | 'Graduated';
+  promotedToClass?: string;
+  promotedTerm?: string;
+  promotedAcademicYear?: string;
+}
+
+export interface StudentReportAppraisal {
+  id: string;
+  studentId: string;
+  admissionNo?: string;
+  studentName: string;
+  className: string;
+  term: string;
+  academicYear: string;
+  generalAppraisal: string;
+  conduct?: string;
+  headOfSchoolRemark?: string;
+  promotionStatus?: 'Promoted' | 'Retained' | 'Graduated' | 'Pending';
+  promotedFromClass?: string;
+  promotedToClass?: string;
+  teacherName?: string;
+  updatedBy?: string;
+  updatedAt: string;
+}
+
+export interface SchoolSetting {
+  id: string;
+  academicYear?: string;
+  currentTerm?: string;
+  updatedAt?: string;
 }
 
 export interface ClassRoom {

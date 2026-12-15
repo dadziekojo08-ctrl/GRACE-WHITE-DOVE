@@ -70,6 +70,16 @@ import {
   calculateStudentClassRanking,
   getClassRawScoreLeaderboard
 } from '../../utils/classRanking';
+import {
+  SCHOOL_TERMS,
+  formatTermLabel,
+  normalizeTermName,
+  isThirdTerm,
+  getPromotionTargetOptions,
+  getNextPromotionClass,
+  getHeadOfSchoolEndorsementRemark,
+  findStudentReportAppraisal
+} from '../../utils/termHelpers';
 
 export type TeacherDashboardTab =
   | 'overview'
@@ -105,8 +115,12 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     announcements,
     setActiveTab,
     currentTerm,
+    setCurrentTerm,
     academicYear,
-    authUsers
+    authUsers,
+    reportAppraisals,
+    saveReportAppraisal,
+    promoteStudentsManual
   } = useSchool();
 
   const [currentTab, setCurrentTab] = useState<TeacherDashboardTab>(initialTab);
@@ -120,6 +134,17 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     category: 'Class Supplies',
     amount: ''
   });
+
+  // Manual 3rd Term Student Promotion & General Appraisal State
+  const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false);
+  const [selectedPromoteIds, setSelectedPromoteIds] = useState<string[]>([]);
+  const [promoteOutcome, setPromoteOutcome] = useState<'Promoted' | 'Retained' | 'Graduated'>('Promoted');
+  const [promoteTargetClass, setPromoteTargetClass] = useState<string>('');
+  const [promoteSuccessMsg, setPromoteSuccessMsg] = useState<string | null>(null);
+
+  const [appraisalModalStudent, setAppraisalModalStudent] = useState<Student | null>(null);
+  const [appraisalDraft, setAppraisalDraft] = useState('');
+  const [appraisalSavedBanner, setAppraisalSavedBanner] = useState<string | null>(null);
 
   // Calculate default day of week (Monday to Friday) based on today
   const defaultScheduleDay = useMemo<TimetableEntry['day']>(() => {
@@ -417,13 +442,16 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
   const scopedClassMarks = useMemo(() => {
     const ids = new Set(displayStudents.map((s) => s.id));
     const adms = new Set(displayStudents.map((s) => s.admissionNo).filter(Boolean));
-    return marks.filter(
-      (m) =>
+    const activeNormTerm = normalizeTermName(currentTerm);
+    return marks.filter((m) => {
+      const matchesStudent =
         ids.has(m.studentId) ||
         (m.admissionNo && adms.has(m.admissionNo)) ||
-        (m.studentId && adms.has(m.studentId))
-    );
-  }, [marks, displayStudents]);
+        (m.studentId && adms.has(m.studentId));
+      if (!matchesStudent) return false;
+      return normalizeTermName(m.term || 'Term 1') === activeNormTerm;
+    });
+  }, [marks, displayStudents, currentTerm]);
 
   // Grade distributions dynamically from scoped marks
   const subjectMarks = scopedClassMarks.filter(
@@ -462,7 +490,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
 
     const targetExamId = exams[0]?.id || 'term-exam-01';
     const entries = displayStudents.map((s, idx) => {
-      const existing = getMarksForStudent(s, marks, { deduplicateBySubject: false }).find(
+      const existing = getMarksForStudent(s, marks, { term: currentTerm, deduplicateBySubject: false }).find(
         (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedGradeSubject.toLowerCase()
       );
       const inputs = gradeInputMap[s.id];
@@ -495,7 +523,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
         interpretation: gradeResult.interpretation,
         remarks: remarkText,
         remark: remarkText,
-        term: currentTerm,
+        term: normalizeTermName(currentTerm),
         academicYear
       };
     });
@@ -503,6 +531,69 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     bulkRecordMarks(entries);
     setGradeSaveSuccess(true);
     setTimeout(() => setGradeSaveSuccess(false), 3500);
+  };
+
+  const openPromoteModal = (preselectStudents?: Student[]) => {
+    const pool = preselectStudents && preselectStudents.length > 0 ? preselectStudents : displayStudents;
+    const sampleClass = pool[0]?.className || teacherAssignedClass || displayStudents[0]?.className || '';
+    const defaultNext = getNextPromotionClass(sampleClass, classes);
+    setSelectedPromoteIds(pool.map((s) => s.id));
+    setPromoteOutcome(defaultNext === 'Graduated (Alumni)' ? 'Graduated' : 'Promoted');
+    setPromoteTargetClass(defaultNext);
+    setIsPromoteModalOpen(true);
+  };
+
+  const handleConfirmManualPromotion = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isThirdTerm(currentTerm) || selectedPromoteIds.length === 0) return;
+    const effectiveTarget =
+      promoteOutcome === 'Graduated'
+        ? 'Graduated (Alumni)'
+        : promoteOutcome === 'Retained'
+        ? ''
+        : promoteTargetClass;
+    promoteStudentsManual(selectedPromoteIds, effectiveTarget, promoteOutcome, currentTerm);
+    setPromoteSuccessMsg(
+      promoteOutcome === 'Promoted'
+        ? `Manually promoted ${selectedPromoteIds.length} pupil(s) to ${effectiveTarget} for ${formatTermLabel(currentTerm)}.`
+        : promoteOutcome === 'Graduated'
+        ? `Recorded graduation for ${selectedPromoteIds.length} pupil(s) for ${formatTermLabel(currentTerm)}.`
+        : `Recorded class retention for ${selectedPromoteIds.length} pupil(s) for ${formatTermLabel(currentTerm)}.`
+    );
+    setIsPromoteModalOpen(false);
+    setTimeout(() => setPromoteSuccessMsg(null), 5000);
+  };
+
+  const openAppraisalModal = (std: Student) => {
+    const existingAppraisal = findStudentReportAppraisal(
+      std.id,
+      std.admissionNo,
+      currentTerm,
+      academicYear,
+      reportAppraisals
+    );
+    setAppraisalModalStudent(std);
+    setAppraisalDraft(existingAppraisal?.generalAppraisal || '');
+  };
+
+  const handleSaveStudentAppraisal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appraisalModalStudent) return;
+    saveReportAppraisal({
+      studentId: appraisalModalStudent.id,
+      admissionNo: appraisalModalStudent.admissionNo,
+      studentName: `${appraisalModalStudent.firstName} ${appraisalModalStudent.lastName}`,
+      className: appraisalModalStudent.className,
+      term: currentTerm,
+      academicYear,
+      generalAppraisal: appraisalDraft.trim(),
+      teacherName
+    });
+    setAppraisalSavedBanner(
+      `Saved ${formatTermLabel(currentTerm)} Class Teacher's General Appraisal for ${appraisalModalStudent.firstName} ${appraisalModalStudent.lastName}.`
+    );
+    setAppraisalModalStudent(null);
+    setTimeout(() => setAppraisalSavedBanner(null), 4000);
   };
 
   const handleCreateReimbursement = (e: React.FormEvent) => {
@@ -653,7 +744,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                   </span>
                 ) : null}
                 <span className="text-emerald-300 text-xs font-medium">
-                  {academicYear} • {currentTerm}
+                  {academicYear} • {formatTermLabel(currentTerm)}
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-1">
@@ -662,6 +753,35 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
               <p className="text-xs text-emerald-100/80 mt-0.5">
                 Grace White Dove School Complex • Academic Staff Portal
               </p>
+              {/* Teacher Term Selection Category */}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-200 flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-amber-300" />
+                  Select Term:
+                </span>
+                <div className="inline-flex rounded-xl bg-emerald-950/70 p-1 border border-emerald-700/80 gap-1">
+                  {SCHOOL_TERMS.map((termOpt) => {
+                    const isActiveTerm = normalizeTermName(currentTerm) === termOpt.value;
+                    return (
+                      <button
+                        key={termOpt.value}
+                        type="button"
+                        onClick={() => {
+                          setCurrentTerm(termOpt.value);
+                          setGradeInputMap({});
+                        }}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          isActiveTerm
+                            ? 'bg-amber-400 text-emerald-950 shadow-xs'
+                            : 'text-emerald-200 hover:text-white hover:bg-emerald-800/60'
+                        }`}
+                      >
+                        {termOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -681,6 +801,15 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
               <Award className="w-4 h-4 text-amber-300" />
               Enter Marks
             </button>
+            {isThirdTerm(currentTerm) && (
+              <button
+                onClick={() => openPromoteModal()}
+                className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+              >
+                <GraduationCap className="w-4 h-4" />
+                Promote Pupils (3rd Term)
+              </button>
+            )}
             <button
               onClick={() => setCurrentTab('my-salary')}
               className="bg-white/10 hover:bg-white/20 text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-white/20 transition-all cursor-pointer"
@@ -873,7 +1002,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                 <span className="text-2xl font-black text-slate-900 font-['Outfit']">{scopedClassMarks.length > 0 ? `${totalClassScoreAvg}%` : '—'}</span>
                 <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">{scopedClassMarks.length > 0 ? `${scopedClassMarks.length} Assessments` : 'Pending Entries'}</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">{currentTerm} Assessment Overview</p>
+              <p className="text-[11px] text-slate-400 mt-1">{formatTermLabel(currentTerm)} Assessment Overview</p>
             </div>
 
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
@@ -1080,11 +1209,87 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
             </div>
           )}
 
+          {promoteSuccessMsg && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <GraduationCap className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="text-xs font-bold">{promoteSuccessMsg}</span>
+              </div>
+              <button
+                onClick={() => setPromoteSuccessMsg(null)}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {appraisalSavedBanner && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="text-xs font-bold">{appraisalSavedBanner}</span>
+              </div>
+              <button
+                onClick={() => setAppraisalSavedBanner(null)}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* 3rd Term Manual Promotion Status Banner */}
+          <div
+            className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              isThirdTerm(currentTerm)
+                ? 'bg-emerald-50 border-emerald-200'
+                : 'bg-amber-50/70 border-amber-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  isThirdTerm(currentTerm) ? 'bg-emerald-800 text-amber-300' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {isThirdTerm(currentTerm) ? <GraduationCap className="w-5 h-5" /> : <Lock className="w-4 h-4" />}
+              </div>
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  {isThirdTerm(currentTerm)
+                    ? `3rd Term Promotion Window Active (${academicYear})`
+                    : `Currently in ${formatTermLabel(currentTerm)} — Student Promotion Locked`}
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {isThirdTerm(currentTerm)
+                    ? 'Teachers can manually promote, retain, or graduate pupils in their class for the 3rd Term transition.'
+                    : 'Manual student promotion is only enabled during the 3rd Term period. Endorsement remarks on reports will reflect the current term without premature promotion.'}
+                </p>
+              </div>
+            </div>
+            {isThirdTerm(currentTerm) ? (
+              <button
+                type="button"
+                onClick={() => openPromoteModal()}
+                disabled={displayStudents.length === 0}
+                className="bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
+              >
+                <GraduationCap className="w-4 h-4 text-amber-300" />
+                Manual Class Promotion
+              </button>
+            ) : (
+              <span className="text-[11px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-3 py-1.5 rounded-xl shrink-0">
+                Available in 3rd Term
+              </span>
+            )}
+          </div>
+
           <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-sm text-slate-900">Class Student Directory • {activeScopeBadge}</h3>
-                <p className="text-xs text-slate-400">Manage enrolled pupils, parents contact, and performance records</p>
+                <p className="text-xs text-slate-400">Manage enrolled pupils, {formatTermLabel(currentTerm)} appraisals, and performance records</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
@@ -1127,97 +1332,135 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                     <th className="py-3 px-3">Student Name</th>
                     <th className="py-3 px-3">Class Level</th>
                     <th className="py-3 px-3">Parents Info</th>
-                    <th className="py-3 px-3">Attendance</th>
+                    <th className="py-3 px-3">{formatTermLabel(currentTerm)} Appraisal</th>
                     <th className="py-3 px-3">Status</th>
                     <th className="py-3 px-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredMyStudents.map((std) => (
-                    <tr key={std.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-3 font-mono font-bold text-emerald-900">{std.rollNo}</td>
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className="relative group/avatar cursor-pointer shrink-0"
-                            onClick={() => setPhotoUploadStudent(std)}
-                            title="Click to upload or snap ID card photo"
-                          >
-                            <img
-                              src={std.photoUrl}
-                              alt=""
-                              className="w-8 h-8 rounded-full object-cover border border-slate-200 group-hover/avatar:ring-2 group-hover/avatar:ring-emerald-700 transition-all"
-                            />
-                            <span className="absolute inset-0 bg-black/40 rounded-full flex items-center justify-center text-white opacity-0 group-hover/avatar:opacity-100 transition-opacity">
-                              <Camera className="w-3.5 h-3.5" />
-                            </span>
+                  {filteredMyStudents.map((std) => {
+                    const stdAppraisal = findStudentReportAppraisal(
+                      std.id,
+                      std.admissionNo,
+                      currentTerm,
+                      academicYear,
+                      reportAppraisals
+                    );
+                    return (
+                      <tr key={std.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-3 font-mono font-bold text-emerald-900">{std.rollNo}</td>
+                        <td className="py-3 px-3">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className="relative group/avatar cursor-pointer shrink-0"
+                              onClick={() => setPhotoUploadStudent(std)}
+                              title="Click to upload or snap ID card photo"
+                            >
+                              <img
+                                src={std.photoUrl}
+                                alt=""
+                                className="w-8 h-8 rounded-full object-cover border border-slate-200 group-hover/avatar:ring-2 group-hover/avatar:ring-emerald-700 transition-all"
+                              />
+                              <span className="absolute inset-0 bg-black/40 rounded-full flex items-center justify-center text-white opacity-0 group-hover/avatar:opacity-100 transition-opacity">
+                                <Camera className="w-3.5 h-3.5" />
+                              </span>
+                            </div>
+                            <div>
+                              <span className="font-bold text-slate-900 block">{std.firstName} {std.lastName}</span>
+                              <span className="text-[10px] text-slate-400 font-mono">{std.admissionNo}</span>
+                            </div>
                           </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md font-semibold text-[11px]">
+                            {std.className}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3">
                           <div>
-                            <span className="font-bold text-slate-900 block">{std.firstName} {std.lastName}</span>
-                            <span className="text-[10px] text-slate-400 font-mono">{std.admissionNo}</span>
+                            <p className="font-medium text-slate-800">{std.guardianName}</p>
+                            <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5">
+                              <span className="flex items-center gap-0.5"><Phone className="w-2.5 h-2.5 text-emerald-600" /> {std.guardianPhone}</span>
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md font-semibold text-[11px]">
-                          {std.className}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div>
-                          <p className="font-medium text-slate-800">{std.guardianName}</p>
-                          <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5">
-                            <span className="flex items-center gap-0.5"><Phone className="w-2.5 h-2.5 text-emerald-600" /> {std.guardianPhone}</span>
+                        </td>
+                        <td className="py-3 px-3">
+                          {stdAppraisal?.generalAppraisal ? (
+                            <span className="text-[11px] text-emerald-800 font-semibold line-clamp-1 max-w-[180px]" title={stdAppraisal.generalAppraisal}>
+                              {stdAppraisal.generalAppraisal}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">Not entered yet</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className="text-emerald-700 bg-emerald-50 font-bold px-2 py-0.5 rounded text-[10px]">
+                            {std.status || 'Active'}
+                          </span>
+                          {stdAppraisal?.promotionStatus && stdAppraisal.promotionStatus !== 'Pending' && (
+                            <span className="block mt-1 text-[9px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded w-fit">
+                              {stdAppraisal.promotionStatus}
+                              {stdAppraisal.promotedToClass && stdAppraisal.promotionStatus === 'Promoted'
+                                ? ` → ${stdAppraisal.promotedToClass}`
+                                : ''}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => openAppraisalModal(std)}
+                              className="px-2 py-1 text-[10px] font-bold bg-emerald-50 hover:bg-emerald-800 hover:text-white text-emerald-900 border border-emerald-200 rounded-lg transition-all cursor-pointer"
+                              title="Enter & save Class Teacher's General Appraisal"
+                            >
+                              Appraisal
+                            </button>
+                            {isThirdTerm(currentTerm) && (
+                              <button
+                                onClick={() => openPromoteModal([std])}
+                                className="px-2 py-1 text-[10px] font-bold bg-amber-50 hover:bg-amber-400 text-amber-950 border border-amber-200 rounded-lg transition-all cursor-pointer"
+                                title="Promote student manually (3rd Term)"
+                              >
+                                Promote
+                              </button>
+                            )}
+                            <button
+                              onClick={() => setPhotoUploadStudent(std)}
+                              className="p-1.5 text-emerald-800 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors"
+                              title="Upload or Snap ID Card Photo"
+                            >
+                              <Camera className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                setSelectedIdStudent(std);
+                                setIsIdCardModalOpen(true);
+                              }}
+                              className="p-1.5 text-amber-800 hover:bg-amber-50 rounded-lg cursor-pointer transition-colors"
+                              title="Print Student ID Card"
+                            >
+                              <CreditCard className="w-3.5 h-3.5 text-amber-700" />
+                            </button>
+                            <button
+                              onClick={() => setCurrentTab('student-grade')}
+                              className="px-2.5 py-1 text-[10px] font-bold bg-slate-100 hover:bg-emerald-800 hover:text-white rounded-lg text-slate-700 transition-all cursor-pointer"
+                            >
+                              Marks
+                            </button>
+                            <button
+                              onClick={() => {
+                                window.open(`https://wa.me/${std.guardianPhone.replace(/[^0-9]/g, '')}?text=Dear%20Parent%2C%20greetings%20from%20Grace%20White%20Dove%20School%20Complex.`, '_blank');
+                              }}
+                              className="p-1 text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                              title="WhatsApp Parent"
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                            </button>
                           </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="font-bold text-emerald-700">96%</span>
-                        <span className="text-[10px] text-slate-400 block">Regular</span>
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="text-emerald-700 bg-emerald-50 font-bold px-2 py-0.5 rounded text-[10px]">
-                          {std.status || 'Active'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setPhotoUploadStudent(std)}
-                            className="p-1.5 text-emerald-800 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors"
-                            title="Upload or Snap ID Card Photo"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => {
-                              setSelectedIdStudent(std);
-                              setIsIdCardModalOpen(true);
-                            }}
-                            className="p-1.5 text-amber-800 hover:bg-amber-50 rounded-lg cursor-pointer transition-colors"
-                            title="Print Student ID Card"
-                          >
-                            <CreditCard className="w-3.5 h-3.5 text-amber-700" />
-                          </button>
-                          <button
-                            onClick={() => setCurrentTab('student-grade')}
-                            className="px-2.5 py-1 text-[10px] font-bold bg-slate-100 hover:bg-emerald-800 hover:text-white rounded-lg text-slate-700 transition-all cursor-pointer"
-                          >
-                            Marks
-                          </button>
-                          <button
-                            onClick={() => {
-                              window.open(`https://wa.me/${std.guardianPhone.replace(/[^0-9]/g, '')}?text=Dear%20Parent%2C%20greetings%20from%20Grace%20White%20Dove%20School%20Complex.`, '_blank');
-                            }}
-                            className="p-1 text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
-                            title="WhatsApp Parent"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1301,17 +1544,49 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
       {/* 4. STUDENT GRADE TAB (Requested Component) */}
       {currentTab === 'student-grade' && (
         <div className="space-y-4">
+          {appraisalSavedBanner && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="text-xs font-bold">{appraisalSavedBanner}</span>
+              </div>
+              <button
+                onClick={() => setAppraisalSavedBanner(null)}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-sm text-slate-900">Continuous Assessment & Grade Book</h3>
+                <h3 className="font-bold text-sm text-slate-900">
+                  Continuous Assessment & Grade Book • {formatTermLabel(currentTerm)}
+                </h3>
                 <p className="text-xs text-slate-400">
                   {isScopeLowerPrimary
                     ? 'Pre-School & Lower Primary Grading (1ST Distinction to 10TH Fail) • Syncs directly to Report Cards & Parent Portal'
                     : 'Upper Primary & JHS Numerical Grading (Grade 1 to Grade 8) • Syncs directly to Report Cards & Parent Portal'}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={normalizeTermName(currentTerm)}
+                  onChange={(e) => {
+                    setCurrentTerm(e.target.value);
+                    setGradeInputMap({});
+                  }}
+                  aria-label="Grade Book Term"
+                  className="text-xs bg-amber-50 border border-amber-300 rounded-xl px-3 py-1.5 font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-800 cursor-pointer"
+                >
+                  {SCHOOL_TERMS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={selectedGradeSubject}
                   onChange={(e) => {
@@ -1330,7 +1605,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                   onClick={handleSaveGrades}
                   className="bg-amber-400 hover:bg-amber-300 text-emerald-950 font-bold px-3.5 py-1.5 rounded-xl text-xs shadow-xs transition-all cursor-pointer"
                 >
-                  Save Marks
+                  Save {formatTermLabel(currentTerm)} Marks
                 </button>
               </div>
             </div>
@@ -1338,7 +1613,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
             {gradeSaveSuccess && (
               <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 text-emerald-700" />
-                Assessment grades saved & published to Student Profiles and Parent Portal for {selectedGradeSubject}!
+                {formatTermLabel(currentTerm)} assessment grades saved & published to Student Profiles and Parent Portal for {selectedGradeSubject}!
               </div>
             )}
 
@@ -1355,11 +1630,12 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                     <th className="py-3 px-3 text-center">Compiled Raw Score</th>
                     <th className="py-3 px-3 text-center">Overall Pos.</th>
                     <th className="py-3 px-3">Remarks</th>
+                    <th className="py-3 px-3 text-right">General Appraisal</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {displayStudents.map((std, idx) => {
-                    const existing = getMarksForStudent(std, marks, { deduplicateBySubject: false }).find(
+                    const existing = getMarksForStudent(std, marks, { term: currentTerm, deduplicateBySubject: false }).find(
                       (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedGradeSubject.toLowerCase()
                     );
                     const fallbackScore = existing?.totalScore ?? existing?.score ?? Math.max(50, 85 - idx * 3);
@@ -1375,7 +1651,14 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                         ? 'Satisfactory progress'
                         : 'Requires remedial attention';
                     const remarkVal = gradeInputMap[std.id]?.remarks ?? existing?.remarks ?? existing?.remark ?? '';
-                    const stdRanking = calculateStudentClassRanking(std, students, marks);
+                    const stdRanking = calculateStudentClassRanking(std, students, marks, { term: currentTerm });
+                    const stdAppraisal = findStudentReportAppraisal(
+                      std.id,
+                      std.admissionNo,
+                      currentTerm,
+                      academicYear,
+                      reportAppraisals
+                    );
 
                     return (
                       <tr key={std.id} className="hover:bg-slate-50/80">
@@ -1468,6 +1751,19 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                             className="w-full min-w-[160px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 focus:ring-2 focus:ring-emerald-700 outline-none"
                           />
                         </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openAppraisalModal(std)}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
+                              stdAppraisal?.generalAppraisal
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-800 hover:text-white'
+                                : 'bg-amber-50 text-amber-950 border-amber-200 hover:bg-amber-400'
+                            }`}
+                          >
+                            {stdAppraisal?.generalAppraisal ? 'Edit Appraisal' : '+ Add Appraisal'}
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -1494,7 +1790,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
             return (
               <div className="space-y-4">
                 {distinctClasses.map((clsName) => {
-                  const leaderboard = getClassRawScoreLeaderboard(clsName, students, marks);
+                  const leaderboard = getClassRawScoreLeaderboard(clsName, students, marks, { term: currentTerm });
                   const assessed = leaderboard.filter((e) => e.scoredSubjectsCount > 0);
 
                   return (
@@ -1506,7 +1802,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                           </div>
                           <div>
                             <h4 className="font-bold text-xs sm:text-sm font-['Outfit']">
-                              {clsName} — Class Raw Score &amp; Student Positions
+                              {clsName} ({formatTermLabel(currentTerm)}) — Class Raw Score &amp; Student Positions
                             </h4>
                             <p className="text-[11px] text-emerald-200">
                               {assessed.length} of {leaderboard.length} student(s) ranked by sum of recorded subject marks
@@ -2343,6 +2639,276 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
             setIsIdCardModalOpen(true);
           }}
         />
+      )}
+
+      {/* Manual 3rd-Term Student Promotion Modal */}
+      {isPromoteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="bg-emerald-950 text-white p-5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-400 text-emerald-950 flex items-center justify-center">
+                  <GraduationCap className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm font-['Outfit']">
+                    Manual Student Promotion ({formatTermLabel(currentTerm)} • {academicYear})
+                  </h3>
+                  <p className="text-[11px] text-emerald-200">
+                    Manually promote, retain, or graduate pupils in {activeScopeBadge}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPromoteModalOpen(false)}
+                className="p-1 text-emerald-200 hover:text-white rounded-lg cursor-pointer"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmManualPromotion} className="p-5 space-y-4">
+              {!isThirdTerm(currentTerm) ? (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold">
+                  Student promotion is only allowed during the 3rd Term period. Please select 3rd Term first.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Promotion Decision</label>
+                      <select
+                        value={promoteOutcome}
+                        onChange={(e) => {
+                          const val = e.target.value as 'Promoted' | 'Retained' | 'Graduated';
+                          setPromoteOutcome(val);
+                          if (val === 'Graduated') {
+                            setPromoteTargetClass('Graduated (Alumni)');
+                          }
+                        }}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-800"
+                      >
+                        <option value="Promoted">Promote to Next Class</option>
+                        <option value="Retained">Retain in Current Class (Repeat)</option>
+                        <option value="Graduated">Graduate (Completed Basic Education)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        {promoteOutcome === 'Promoted' ? 'Destination Class' : 'Outcome Summary'}
+                      </label>
+                      {promoteOutcome === 'Promoted' ? (
+                        <select
+                          value={promoteTargetClass}
+                          onChange={(e) => setPromoteTargetClass(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-800"
+                        >
+                          {getPromotionTargetOptions(classes).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700">
+                          {promoteOutcome === 'Graduated'
+                            ? 'Graduated (Alumni)'
+                            : 'Pupil stays in current class'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-slate-700">
+                        Select Pupils ({selectedPromoteIds.length} of {displayStudents.length} selected)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPromoteIds(displayStudents.map((s) => s.id))}
+                          className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPromoteIds([])}
+                          className="text-[11px] font-bold text-slate-500 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                      {displayStudents.map((st) => {
+                        const checked = selectedPromoteIds.includes(st.id);
+                        const rank = calculateStudentClassRanking(st, students, marks, { term: currentTerm });
+                        return (
+                          <label
+                            key={st.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-slate-50 cursor-pointer text-xs"
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPromoteIds((prev) => Array.from(new Set([...prev, st.id])));
+                                  } else {
+                                    setSelectedPromoteIds((prev) => prev.filter((id) => id !== st.id));
+                                  }
+                                }}
+                                className="rounded text-emerald-800 focus:ring-emerald-800"
+                              />
+                              <div>
+                                <span className="font-bold text-slate-900">
+                                  {st.firstName} {st.lastName}
+                                </span>
+                                <span className="block text-[10px] text-slate-500">
+                                  {st.className} • {st.admissionNo}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <span className="font-mono font-bold text-emerald-900 text-[11px]">
+                                {rank.subjectsCount > 0 ? `${rank.totalRawScore}/${rank.maxPossibleScore} (${rank.shortPositionLabel})` : 'No 3rd Term marks'}
+                              </span>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsPromoteModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {isThirdTerm(currentTerm) && (
+                  <button
+                    type="submit"
+                    disabled={selectedPromoteIds.length === 0}
+                    className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                  >
+                    <CheckCircle className="w-4 h-4 text-amber-300" />
+                    Confirm {promoteOutcome} ({selectedPromoteIds.length})
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Class Teacher's General Appraisal Modal */}
+      {appraisalModalStudent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-emerald-950 text-white p-5 flex items-center justify-between">
+              <div>
+                <span className="bg-amber-400 text-emerald-950 text-[10px] font-black uppercase px-2 py-0.5 rounded-full">
+                  {formatTermLabel(currentTerm)} Report Appraisal
+                </span>
+                <h3 className="font-bold text-base font-['Outfit'] mt-1">
+                  {appraisalModalStudent.firstName} {appraisalModalStudent.lastName}
+                </h3>
+                <p className="text-[11px] text-emerald-200">
+                  {appraisalModalStudent.className} • {appraisalModalStudent.admissionNo}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAppraisalModalStudent(null)}
+                className="p-1 text-emerald-200 hover:text-white rounded-lg cursor-pointer"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStudentAppraisal} className="p-5 space-y-4">
+              {(() => {
+                const rank = calculateStudentClassRanking(appraisalModalStudent, students, marks, { term: currentTerm });
+                const existingApr = findStudentReportAppraisal(
+                  appraisalModalStudent.id,
+                  appraisalModalStudent.admissionNo,
+                  currentTerm,
+                  academicYear,
+                  reportAppraisals
+                );
+                return (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Compiled Raw Score</span>
+                        <span className="font-mono font-black text-emerald-950">
+                          {rank.subjectsCount > 0 ? `${rank.totalRawScore} / ${rank.maxPossibleScore}` : 'Pending Marks'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Class Position</span>
+                        <span className="font-bold text-emerald-900">
+                          {rank.rank !== null ? rank.positionLabel : 'Pending'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        Class Teacher&apos;s General Appraisal ({formatTermLabel(currentTerm)})
+                      </label>
+                      <textarea
+                        rows={4}
+                        required
+                        value={appraisalDraft}
+                        onChange={(e) => setAppraisalDraft(e.target.value)}
+                        placeholder={`Enter ${appraisalModalStudent.firstName}'s conduct, effort, and general appraisal for ${formatTermLabel(currentTerm)}...`}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-800"
+                      />
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs">
+                      <span className="text-[10px] font-extrabold text-amber-900 uppercase tracking-wider block mb-1">
+                        Head of School Official Endorsement ({formatTermLabel(currentTerm)})
+                      </span>
+                      <p className="text-[11px] text-slate-700 italic leading-relaxed">
+                        &ldquo;{getHeadOfSchoolEndorsementRemark(currentTerm, existingApr, appraisalModalStudent.className)}&rdquo;
+                      </p>
+                    </div>
+                  </>
+                );
+              })()}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setAppraisalModalStudent(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-800 hover:bg-emerald-900 text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4 text-amber-300" />
+                  Save General Appraisal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

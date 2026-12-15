@@ -27,7 +27,9 @@ import {
   AuthUser,
   ClassRoom,
   Subject,
-  CalendarEvent
+  CalendarEvent,
+  StudentReportAppraisal,
+  SchoolSetting
 } from '../types';
 
 import {
@@ -75,6 +77,12 @@ import {
 
 import { getInvoiceFinancialBreakdown } from '../utils/feeBreakdown';
 import { buildDeterministicMarkId } from '../utils/markMatching';
+import {
+  normalizeTermName,
+  formatTermLabel,
+  buildDeterministicAppraisalId
+} from '../utils/termHelpers';
+import { normalizeClassKey } from '../utils/classAccess';
 
 interface SchoolContextType {
   // Cloud Sync Status
@@ -189,6 +197,29 @@ interface SchoolContextType {
   marks: MarkEntry[];
   recordMark: (mark: Omit<MarkEntry, 'id'>) => void;
   bulkRecordMarks: (newMarks: Omit<MarkEntry, 'id'>[]) => void;
+
+  // Report Appraisals & 3rd Term Promotions
+  reportAppraisals: StudentReportAppraisal[];
+  saveReportAppraisal: (input: {
+    studentId: string;
+    admissionNo?: string;
+    studentName?: string;
+    className?: string;
+    term?: string;
+    academicYear?: string;
+    generalAppraisal?: string;
+    headOfSchoolRemark?: string;
+    promotionStatus?: StudentReportAppraisal['promotionStatus'];
+    promotedFromClass?: string;
+    promotedToClass?: string;
+    teacherName?: string;
+  }) => StudentReportAppraisal;
+  promoteStudentsManual: (
+    studentIds: string[],
+    targetClassName: string,
+    outcome: 'Promoted' | 'Retained' | 'Graduated',
+    termOverride?: string
+  ) => void;
 
   // Timetable
   timetable: TimetableEntry[];
@@ -316,7 +347,7 @@ function mergeMarksPreferringNewest(localList: MarkEntry[], cloudList: MarkEntry
 
   const map = new Map<string, MarkEntry>();
   const getLogicalKey = (m: MarkEntry) =>
-    `${(m.examId || '').toLowerCase()}_${(m.studentId || '').toLowerCase()}_${(m.subject || m.subjectName || '').toLowerCase()}`;
+    `${normalizeTermName(m.term || 'Term 1').toLowerCase()}_${(m.examId || '').toLowerCase()}_${(m.studentId || '').toLowerCase()}_${(m.subject || m.subjectName || '').toLowerCase()}`;
 
   const logicalToId = new Map<string, string>();
 
@@ -360,9 +391,34 @@ function mergeMarksPreferringNewest(localList: MarkEntry[], cloudList: MarkEntry
 
 export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeTab, setActiveTab] = useState<NavigationTab>('dashboard');
-  const [academicYear, setAcademicYear] = useState<string>('2026/2027');
-  const [currentTerm, setCurrentTerm] = useState<string>('Term 1');
+  const [academicYear, setAcademicYearState] = useState<string>(() => loadStorage<string>('academicYear', '2026/2027'));
+  const [currentTerm, setCurrentTermState] = useState<string>(() => normalizeTermName(loadStorage<string>('currentTerm', 'Term 1')));
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const setAcademicYear = (year: string) => {
+    const clean = year.trim() || '2026/2027';
+    setAcademicYearState(clean);
+    saveStorage('academicYear', clean);
+    saveDocumentToFirestore('settings', {
+      id: 'academic-config',
+      academicYear: clean,
+      currentTerm,
+      updatedAt: new Date().toISOString()
+    });
+  };
+
+  const setCurrentTerm = (term: string) => {
+    const normalized = normalizeTermName(term);
+    setCurrentTermState(normalized);
+    saveStorage('currentTerm', normalized);
+    saveDocumentToFirestore('settings', {
+      id: 'academic-config',
+      academicYear,
+      currentTerm: normalized,
+      updatedAt: new Date().toISOString()
+    });
+    logAuditAction('ACADEMIC_TERM_CHANGED', 'Settings', `Switched active academic term to ${formatTermLabel(normalized)} (${academicYear})`);
+  };
 
   // Authentication State
   const [authUsers, setAuthUsers] = useState<AuthUser[]>(() => {
@@ -533,6 +589,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [exams, setExams] = useState<Exam[]>(() => loadStorage('exams', initialExams));
   const [examSchedules, setExamSchedules] = useState<ExamSchedule[]>(() => loadStorage('examSchedules', initialExamSchedules));
   const [marks, setMarks] = useState<MarkEntry[]>(() => loadStorage('marks', initialMarks));
+  const [reportAppraisals, setReportAppraisals] = useState<StudentReportAppraisal[]>(() => loadStorage('reportAppraisals', []));
   const [timetable, setTimetable] = useState<TimetableEntry[]>(() => loadStorage('timetable', initialTimetable));
   const [selectedTimetableClass, setSelectedTimetableClass] = useState<string>('Creche');
   const [staff, setStaff] = useState<StaffMember[]>(() => {
@@ -684,7 +741,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cloudDocuments,
           cloudAuditLogs,
           cloudAuthUsers,
-          cloudCalendarEvents
+          cloudCalendarEvents,
+          cloudReportAppraisals,
+          cloudSettings
         ] = await Promise.all([
           fetchCollectionFromFirestore<AdmissionApplication>('admissions'),
           fetchCollectionFromFirestore<ClassRoom>('classes'),
@@ -710,7 +769,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           fetchCollectionFromFirestore<DocumentItem>('documents'),
           fetchCollectionFromFirestore<AuditLog>('auditLogs'),
           fetchCollectionFromFirestore<AuthUser>('authUsers'),
-          fetchCollectionFromFirestore<CalendarEvent>('calendarEvents')
+          fetchCollectionFromFirestore<CalendarEvent>('calendarEvents'),
+          fetchCollectionFromFirestore<StudentReportAppraisal>('reportAppraisals'),
+          fetchCollectionFromFirestore<SchoolSetting>('settings')
         ]);
 
         if (!isMounted) return;
@@ -930,6 +991,28 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return merged;
         });
 
+        setReportAppraisals(prev => {
+          const merged = mergeCollection(prev, cloudReportAppraisals);
+          saveStorage('reportAppraisals', merged);
+          if (merged.length > cloudReportAppraisals.length) {
+            batchSaveCollectionToFirestore('reportAppraisals', merged);
+          }
+          return merged;
+        });
+
+        const cloudAcademicConfig = cloudSettings.find(s => s.id === 'academic-config');
+        if (cloudAcademicConfig) {
+          if (cloudAcademicConfig.currentTerm) {
+            const normTerm = normalizeTermName(cloudAcademicConfig.currentTerm);
+            setCurrentTermState(normTerm);
+            saveStorage('currentTerm', normTerm);
+          }
+          if (cloudAcademicConfig.academicYear) {
+            setAcademicYearState(cloudAcademicConfig.academicYear);
+            saveStorage('academicYear', cloudAcademicConfig.academicYear);
+          }
+        }
+
         if (cloudAuthUsers.length > 0) {
           setAuthUsers(prev => {
             const currentDeleted = loadStorage<string[]>('deleted_staff_ids', []);
@@ -1004,6 +1087,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => { saveStorage('exams', exams); }, [exams]);
   useEffect(() => { saveStorage('examSchedules', examSchedules); }, [examSchedules]);
   useEffect(() => { saveStorage('marks', marks); }, [marks]);
+  useEffect(() => { saveStorage('reportAppraisals', reportAppraisals); }, [reportAppraisals]);
+  useEffect(() => { saveStorage('currentTerm', currentTerm); }, [currentTerm]);
+  useEffect(() => { saveStorage('academicYear', academicYear); }, [academicYear]);
   useEffect(() => { saveStorage('timetable', timetable); }, [timetable]);
   useEffect(() => { saveStorage('staff', staff); }, [staff]);
   useEffect(() => { saveStorage('payrolls', payrolls); }, [payrolls]);
@@ -1037,6 +1123,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         batchSaveCollectionToFirestore('exams', exams),
         batchSaveCollectionToFirestore('examSchedules', examSchedules),
         batchSaveCollectionToFirestore('marks', marks),
+        batchSaveCollectionToFirestore('reportAppraisals', reportAppraisals),
+        saveDocumentToFirestore('settings', {
+          id: 'academic-config',
+          academicYear,
+          currentTerm,
+          updatedAt: new Date().toISOString()
+        }),
         batchSaveCollectionToFirestore('timetable', timetable),
         batchSaveCollectionToFirestore('staff', staff),
         batchSaveCollectionToFirestore('payrolls', payrolls),
@@ -1081,12 +1174,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const refreshAcademicAndFeeRecords = async (preferCloud = true) => {
     if (checkIsQuotaExceeded()) return;
     try {
-      const [cloudStudents, cloudMarks, cloudExams, cloudInvoices, cloudPayments] = await Promise.all([
+      const [cloudStudents, cloudMarks, cloudExams, cloudInvoices, cloudPayments, cloudAppraisals, cloudSettings] = await Promise.all([
         fetchCollectionFromFirestore<Student>('students'),
         fetchCollectionFromFirestore<MarkEntry>('marks'),
         fetchCollectionFromFirestore<Exam>('exams'),
         fetchCollectionFromFirestore<Invoice>('invoices'),
-        fetchCollectionFromFirestore<Payment>('payments')
+        fetchCollectionFromFirestore<Payment>('payments'),
+        fetchCollectionFromFirestore<StudentReportAppraisal>('reportAppraisals'),
+        fetchCollectionFromFirestore<SchoolSetting>('settings')
       ]);
 
       if (cloudStudents.length > 0) {
@@ -1109,6 +1204,23 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           saveStorage('exams', merged);
           return merged;
         });
+      }
+      if (cloudAppraisals.length > 0) {
+        setReportAppraisals(prev => {
+          const merged = mergeCollection(prev, cloudAppraisals);
+          saveStorage('reportAppraisals', merged);
+          return merged;
+        });
+      }
+      const cfg = cloudSettings.find(s => s.id === 'academic-config');
+      if (cfg?.currentTerm) {
+        const normTerm = normalizeTermName(cfg.currentTerm);
+        setCurrentTermState(normTerm);
+        saveStorage('currentTerm', normTerm);
+      }
+      if (cfg?.academicYear) {
+        setAcademicYearState(cfg.academicYear);
+        saveStorage('academicYear', cfg.academicYear);
       }
       const invoicesCleared = localStorage.getItem('gwd_invoices_cleared_at');
       if (!invoicesCleared && cloudInvoices.length > 0) {
@@ -2672,6 +2784,218 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     logAuditAction('BULK_STUDENTS_REASSIGNED', 'Class Management', `Admin reassigned ${studentIds.length} students to ${newClassName}`);
   };
 
+  const saveReportAppraisal = (input: {
+    studentId: string;
+    admissionNo?: string;
+    studentName?: string;
+    className?: string;
+    term?: string;
+    academicYear?: string;
+    generalAppraisal?: string;
+    headOfSchoolRemark?: string;
+    promotionStatus?: StudentReportAppraisal['promotionStatus'];
+    promotedFromClass?: string;
+    promotedToClass?: string;
+    teacherName?: string;
+  }): StudentReportAppraisal => {
+    const targetYear = input.academicYear || academicYear;
+    const targetTerm = normalizeTermName(input.term || currentTerm);
+    const matchedStudent = students.find(
+      s => s.id === input.studentId || (input.admissionNo && s.admissionNo === input.admissionNo)
+    );
+    const resolvedStudentId = matchedStudent?.id || input.studentId;
+    const resolvedAdmissionNo = input.admissionNo || matchedStudent?.admissionNo;
+    const id = buildDeterministicAppraisalId(targetYear, targetTerm, resolvedStudentId);
+    const existing = reportAppraisals.find(
+      a =>
+        a.id === id ||
+        (a.studentId === resolvedStudentId && normalizeTermName(a.term) === targetTerm && a.academicYear === targetYear)
+    );
+    const nowIso = new Date().toISOString();
+
+    const record: StudentReportAppraisal = {
+      id,
+      studentId: resolvedStudentId,
+      admissionNo: resolvedAdmissionNo,
+      studentName: input.studentName || existing?.studentName || (matchedStudent ? `${matchedStudent.firstName} ${matchedStudent.lastName}` : undefined),
+      className: input.className || existing?.className || matchedStudent?.className,
+      term: targetTerm,
+      academicYear: targetYear,
+      generalAppraisal: input.generalAppraisal !== undefined ? input.generalAppraisal : (existing?.generalAppraisal || ''),
+      headOfSchoolRemark: input.headOfSchoolRemark !== undefined ? input.headOfSchoolRemark : existing?.headOfSchoolRemark,
+      promotionStatus: input.promotionStatus !== undefined ? input.promotionStatus : (existing?.promotionStatus || 'Pending'),
+      promotedFromClass: input.promotedFromClass !== undefined ? input.promotedFromClass : existing?.promotedFromClass,
+      promotedToClass: input.promotedToClass !== undefined ? input.promotedToClass : existing?.promotedToClass,
+      teacherName: input.teacherName || currentUser?.name || existing?.teacherName || matchedStudent?.classTeacher,
+      updatedAt: nowIso
+    };
+
+    setReportAppraisals(prev => {
+      const next = [record, ...prev.filter(a => a.id !== id)];
+      saveStorage('reportAppraisals', next);
+      return next;
+    });
+    saveDocumentToFirestore('reportAppraisals', record);
+    logAuditAction(
+      'REPORT_APPRAISAL_SAVED',
+      'Exam Management',
+      `Saved ${formatTermLabel(targetTerm)} report appraisal for ${record.studentName || resolvedStudentId}`
+    );
+    return record;
+  };
+
+  const promoteStudentsManual = (
+    studentIds: string[],
+    targetClassName: string,
+    outcome: 'Promoted' | 'Retained' | 'Graduated',
+    termOverride?: string
+  ) => {
+    if (!studentIds || studentIds.length === 0) return;
+
+    const targetTerm = normalizeTermName(termOverride || currentTerm);
+    const termLabel = formatTermLabel(targetTerm);
+    const idSet = new Set(studentIds);
+    const nowIso = new Date().toISOString();
+    const isAlumniDestination = outcome === 'Graduated' || targetClassName === 'Graduated (Alumni)';
+    const effectiveOutcome: 'Promoted' | 'Retained' | 'Graduated' =
+      outcome === 'Retained' ? 'Retained' : isAlumniDestination ? 'Graduated' : 'Promoted';
+
+    const matchedTargetClass = !isAlumniDestination
+      ? classes.find(c => normalizeClassKey(c.name) === normalizeClassKey(targetClassName) || c.name === targetClassName)
+      : undefined;
+    const assignedTeacher = !isAlumniDestination
+      ? findTeacherForClass(targetClassName, { classes, staff, authUsers })?.teacherName
+      : undefined;
+
+    const updatedStudentsList: Student[] = [];
+    const affectedStudentDetails: { student: Student; fromClass: string; toClass: string }[] = [];
+
+    setStudents(prev => {
+      const next = prev.map(s => {
+        if (!idSet.has(s.id)) return s;
+        const fromClass = s.className;
+        const nextClassName =
+          effectiveOutcome === 'Retained'
+            ? s.className
+            : isAlumniDestination
+            ? s.className
+            : matchedTargetClass?.name || targetClassName;
+
+        const updatedStd: Student = {
+          ...s,
+          className: nextClassName,
+          classId: effectiveOutcome === 'Promoted' && matchedTargetClass ? matchedTargetClass.id : s.classId,
+          classTeacher:
+            effectiveOutcome === 'Promoted' && assignedTeacher ? assignedTeacher : s.classTeacher,
+          status: effectiveOutcome === 'Graduated' ? 'Graduated' : s.status,
+          promotionStatus: effectiveOutcome,
+          promotedToClass:
+            effectiveOutcome === 'Retained'
+              ? s.className
+              : isAlumniDestination
+              ? 'Graduated (Alumni)'
+              : nextClassName,
+          promotedTerm: termLabel,
+          promotedAcademicYear: academicYear
+        };
+        updatedStudentsList.push(updatedStd);
+        affectedStudentDetails.push({
+          student: updatedStd,
+          fromClass,
+          toClass: updatedStd.promotedToClass || nextClassName
+        });
+        return updatedStd;
+      });
+      saveStorage('students', next);
+
+      // Recalculate class enrolled counts cleanly based on active students
+      setClasses(prevClasses => {
+        const updatedClasses = prevClasses.map(cls => {
+          const count = next.filter(
+            st =>
+              st.status !== 'Graduated' &&
+              st.status !== 'Transferred' &&
+              (normalizeClassKey(st.className) === normalizeClassKey(cls.name) || st.classId === cls.id)
+          ).length;
+          return { ...cls, enrolledCount: count };
+        });
+        saveStorage('classes', updatedClasses);
+        batchSaveCollectionToFirestore('classes', updatedClasses);
+        return updatedClasses;
+      });
+
+      return next;
+    });
+
+    if (updatedStudentsList.length > 0) {
+      batchSaveCollectionToFirestore('students', updatedStudentsList);
+    }
+
+    if (effectiveOutcome === 'Promoted' && !isAlumniDestination) {
+      const finalClass = matchedTargetClass?.name || targetClassName;
+      setInvoices(prev => {
+        const changed: Invoice[] = [];
+        const next = prev.map(inv => {
+          if (idSet.has(inv.studentId)) {
+            const u = { ...inv, className: finalClass };
+            changed.push(u);
+            return u;
+          }
+          return inv;
+        });
+        saveStorage('invoices', next);
+        if (changed.length > 0) {
+          batchSaveCollectionToFirestore('invoices', changed);
+        }
+        return next;
+      });
+    }
+
+    // Record promotion outcome into StudentReportAppraisal for the selected term
+    const newAppraisals: StudentReportAppraisal[] = [];
+    setReportAppraisals(prev => {
+      const map = new Map<string, StudentReportAppraisal>();
+      prev.forEach(a => map.set(a.id, a));
+
+      affectedStudentDetails.forEach(({ student, fromClass, toClass }) => {
+        const appId = buildDeterministicAppraisalId(academicYear, targetTerm, student.id);
+        const existing = map.get(appId);
+        const entry: StudentReportAppraisal = {
+          id: appId,
+          studentId: student.id,
+          admissionNo: student.admissionNo,
+          studentName: `${student.firstName} ${student.lastName}`,
+          className: fromClass,
+          term: targetTerm,
+          academicYear,
+          generalAppraisal: existing?.generalAppraisal || '',
+          headOfSchoolRemark: existing?.headOfSchoolRemark,
+          promotionStatus: effectiveOutcome,
+          promotedFromClass: fromClass,
+          promotedToClass: toClass,
+          teacherName: currentUser?.name || student.classTeacher || existing?.teacherName,
+          updatedAt: nowIso
+        };
+        map.set(appId, entry);
+        newAppraisals.push(entry);
+      });
+
+      const next = Array.from(map.values());
+      saveStorage('reportAppraisals', next);
+      return next;
+    });
+
+    if (newAppraisals.length > 0) {
+      batchSaveCollectionToFirestore('reportAppraisals', newAppraisals);
+    }
+
+    logAuditAction(
+      'STUDENTS_MANUAL_PROMOTION',
+      'Exam Management',
+      `${effectiveOutcome} ${studentIds.length} student(s) during ${termLabel}${effectiveOutcome === 'Promoted' ? ` to ${targetClassName}` : ''}`
+    );
+  };
+
   const recordPayment = (pay: Omit<Payment, 'id' | 'paymentRef' | 'date'>): Payment => {
     const isPaystack = pay.paymentMethod === 'Paystack';
     const paymentRef = isPaystack 
@@ -2988,21 +3312,23 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const recordMark = (mark: Omit<MarkEntry, 'id'>) => {
+    const resolvedTerm = normalizeTermName(mark.term || currentTerm);
     const matchedStudent = students.find(
       s => s.id === mark.studentId || (mark.admissionNo && s.admissionNo === mark.admissionNo)
     );
     const existingMark = marks.find(
       m =>
+        normalizeTermName(m.term || 'Term 1') === resolvedTerm &&
         (m.examId || 'term-exam-01').toLowerCase() === (mark.examId || 'term-exam-01').toLowerCase() &&
         m.studentId === mark.studentId &&
         (m.subject || '').toLowerCase() === (mark.subject || '').toLowerCase()
     );
-    const id = existingMark?.id || buildDeterministicMarkId(mark.examId || 'term-exam-01', mark.studentId, mark.subject);
+    const id = existingMark?.id || buildDeterministicMarkId(mark.examId || 'term-exam-01', mark.studentId, mark.subject, resolvedTerm);
     const enrichedMark: MarkEntry = {
       ...mark,
       id,
       admissionNo: mark.admissionNo || matchedStudent?.admissionNo,
-      term: mark.term || currentTerm,
+      term: resolvedTerm,
       academicYear: mark.academicYear || academicYear,
       recordedAt: new Date().toISOString()
     };
@@ -3012,6 +3338,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         m =>
           m.id !== id &&
           !(
+            normalizeTermName(m.term || 'Term 1') === resolvedTerm &&
             (m.examId || 'term-exam-01').toLowerCase() === (enrichedMark.examId || 'term-exam-01').toLowerCase() &&
             m.studentId === enrichedMark.studentId &&
             (m.subject || '').toLowerCase() === (enrichedMark.subject || '').toLowerCase()
@@ -3029,21 +3356,23 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const formattedMap = new Map<string, MarkEntry>();
 
     newMarks.forEach((m) => {
+      const resolvedTerm = normalizeTermName(m.term || currentTerm);
       const matchedStudent = students.find(
         s => s.id === m.studentId || (m.admissionNo && s.admissionNo === m.admissionNo)
       );
       const existingMark = marks.find(
         em =>
+          normalizeTermName(em.term || 'Term 1') === resolvedTerm &&
           (em.examId || 'term-exam-01').toLowerCase() === (m.examId || 'term-exam-01').toLowerCase() &&
           em.studentId === m.studentId &&
           (em.subject || '').toLowerCase() === (m.subject || '').toLowerCase()
       );
-      const id = existingMark?.id || buildDeterministicMarkId(m.examId || 'term-exam-01', m.studentId, m.subject);
+      const id = existingMark?.id || buildDeterministicMarkId(m.examId || 'term-exam-01', m.studentId, m.subject, resolvedTerm);
       const enriched: MarkEntry = {
         ...m,
         id,
         admissionNo: m.admissionNo || matchedStudent?.admissionNo,
-        term: m.term || currentTerm,
+        term: resolvedTerm,
         academicYear: m.academicYear || academicYear,
         recordedAt: nowIso
       };
@@ -3055,12 +3384,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setMarks(prev => {
       const idSet = new Set(formatted.map(m => m.id));
       const keySet = new Set(
-        formatted.map(m => `${(m.examId || 'term-exam-01').toLowerCase()}_${m.studentId}_${(m.subject || '').toLowerCase()}`)
+        formatted.map(m => `${normalizeTermName(m.term || 'Term 1').toLowerCase()}_${(m.examId || 'term-exam-01').toLowerCase()}_${m.studentId}_${(m.subject || '').toLowerCase()}`)
       );
       const filtered = prev.filter(
         m =>
           !idSet.has(m.id) &&
-          !keySet.has(`${(m.examId || 'term-exam-01').toLowerCase()}_${m.studentId}_${(m.subject || '').toLowerCase()}`)
+          !keySet.has(`${normalizeTermName(m.term || 'Term 1').toLowerCase()}_${(m.examId || 'term-exam-01').toLowerCase()}_${m.studentId}_${(m.subject || '').toLowerCase()}`)
       );
       const next = [...filtered, ...formatted];
       saveStorage('marks', next);
@@ -3495,6 +3824,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       exams,
       examSchedules,
       marks,
+      reportAppraisals,
       timetable,
       staff,
       payrolls,
@@ -3524,6 +3854,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const importDatabaseJson = (jsonData: string): boolean => {
     try {
       const data = JSON.parse(jsonData);
+      if (data.academicYear) setAcademicYear(data.academicYear);
+      if (data.currentTerm) setCurrentTerm(data.currentTerm);
       if (data.students) setStudents(data.students);
       if (data.admissions) setAdmissions(data.admissions);
       if (data.attendance) setAttendance(data.attendance);
@@ -3564,6 +3896,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (data.exams) setExams(data.exams);
       if (data.examSchedules) setExamSchedules(data.examSchedules);
       if (data.marks) setMarks(data.marks);
+      if (data.reportAppraisals) setReportAppraisals(data.reportAppraisals);
       if (data.timetable) setTimetable(data.timetable);
       if (data.staff) setStaff(data.staff);
       if (data.payrolls) setPayrolls(data.payrolls);
@@ -3586,6 +3919,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const resetToDefaults = () => {
     localStorage.clear();
+    setCurrentTermState('Term 1');
+    setAcademicYearState('2026/2027');
     setStudents(initialStudents);
     setAdmissions(initialAdmissions);
     setAttendance(initialAttendance);
@@ -3596,6 +3931,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setExams(initialExams);
     setExamSchedules(initialExamSchedules);
     setMarks(initialMarks);
+    setReportAppraisals([]);
     setTimetable(initialTimetable);
     setStaff(initialStaff);
     setPayrolls(initialPayrolls);
@@ -3627,6 +3963,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       exams,
       examSchedules,
       marks,
+      reportAppraisals,
       timetable,
       staff,
       payrolls,
@@ -3771,6 +4108,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         marks,
         recordMark,
         bulkRecordMarks,
+        reportAppraisals,
+        saveReportAppraisal,
+        promoteStudentsManual,
         timetable,
         addTimetableEntry,
         updateTimetableEntry,

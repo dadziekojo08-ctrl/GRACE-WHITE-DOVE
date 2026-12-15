@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useSchool } from '../../context/SchoolContext';
 import { SchoolFeePaymentModal } from '../fees/SchoolFeePaymentModal';
 import { Invoice } from '../../types';
+import { SCHOOL_TERMS, formatTermLabel } from '../../utils/termHelpers';
 import {
   Users,
   Briefcase,
@@ -58,6 +59,7 @@ export const DashboardOverview: React.FC<{
     announcements,
     setActiveTab,
     currentTerm,
+    setCurrentTerm,
     academicYear
   } = useSchool();
 
@@ -137,9 +139,9 @@ export const DashboardOverview: React.FC<{
         <div className="absolute right-0 top-0 -mt-10 -mr-10 h-52 w-52 rounded-full bg-amber-400/10 blur-2xl pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
               <span className="bg-amber-400 text-emerald-950 font-extrabold text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-full">
-                {academicYear} • {currentTerm}
+                {academicYear} • {formatTermLabel(currentTerm)}
               </span>
               <span className="text-emerald-300 text-xs font-medium">Academic Session Active</span>
             </div>
@@ -149,6 +151,32 @@ export const DashboardOverview: React.FC<{
             <p className="text-xs sm:text-sm text-emerald-100/90 mt-1 max-w-xl">
               Unified institutional management for academic excellence, real-time fee settlement with Paystack, and staff & student records.
             </p>
+            {/* Admin Academic Term Selection Category */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-200 flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5 text-amber-300" />
+                Active Term:
+              </span>
+              <div className="inline-flex bg-emerald-950/60 p-1 rounded-xl border border-emerald-700/70 gap-1">
+                {SCHOOL_TERMS.map((termOption) => {
+                  const isActive = formatTermLabel(currentTerm) === termOption.label;
+                  return (
+                    <button
+                      key={termOption.value}
+                      type="button"
+                      onClick={() => setCurrentTerm(termOption.value)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                          : 'text-emerald-100 hover:bg-emerald-800/70'
+                      }`}
+                    >
+                      {termOption.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Quick Hub Buttons */}

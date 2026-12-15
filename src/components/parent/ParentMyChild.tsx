@@ -41,6 +41,13 @@ import {
 } from '../../utils/jhsGrading';
 import { getParentWards, getMarksForStudent } from '../../utils/markMatching';
 import { calculateStudentClassRanking } from '../../utils/classRanking';
+import {
+  SCHOOL_TERMS,
+  formatTermLabel,
+  normalizeTermName,
+  getHeadOfSchoolEndorsementRemark,
+  findStudentReportAppraisal
+} from '../../utils/termHelpers';
 
 export type ChildTab = 'academic-report' | 'school-fees';
 
@@ -54,10 +61,16 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
     attendance,
     academicYear,
     currentTerm,
+    reportAppraisals,
     setActiveTab
   } = useSchool();
 
   const [currentTab, setCurrentTab] = useState<ChildTab>(initialTab);
+  const [selectedReportTerm, setSelectedReportTerm] = useState<string>(() => normalizeTermName(currentTerm));
+
+  React.useEffect(() => {
+    setSelectedReportTerm(normalizeTermName(currentTerm));
+  }, [currentTerm]);
   const [paystackConfig, setPaystackConfig] = useState<{
     isOpen: boolean;
     customAmount?: number;
@@ -137,10 +150,10 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
     });
   };
 
-  // Real Ward Marks from system (matched by studentId, admissionNo, or studentName fallback)
+  // Real Ward Marks from system (matched by studentId, admissionNo, or studentName fallback, scoped by selected report term)
   const wardMarks = useMemo(
-    () => getMarksForStudent(ward, marks, { deduplicateBySubject: true }),
-    [ward, marks]
+    () => getMarksForStudent(ward, marks, { term: selectedReportTerm, deduplicateBySubject: true }),
+    [ward, marks, selectedReportTerm]
   );
   const averageScore =
     wardMarks.length > 0
@@ -156,8 +169,19 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
     ward.className
   );
   const wardClassRanking = useMemo(
-    () => calculateStudentClassRanking(ward, students, marks),
-    [ward, students, marks]
+    () => calculateStudentClassRanking(ward, students, marks, { term: selectedReportTerm }),
+    [ward, students, marks, selectedReportTerm]
+  );
+  const wardAppraisal = useMemo(
+    () =>
+      findStudentReportAppraisal(
+        ward.id,
+        ward.admissionNo,
+        selectedReportTerm,
+        academicYear,
+        reportAppraisals
+      ),
+    [ward.id, ward.admissionNo, selectedReportTerm, academicYear, reportAppraisals]
   );
 
   // Real Ward Attendance
@@ -187,7 +211,7 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
                 Ward Profile & Records
               </span>
               <span className="text-emerald-300 text-xs font-semibold">
-                {academicYear} • {currentTerm}
+                {academicYear} • {formatTermLabel(currentTerm)}
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
@@ -257,7 +281,7 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
                 Amount Owing: GHS {balanceDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}
               </h3>
               <p className="text-xs text-red-800 mt-0.5 leading-relaxed">
-                School fees are outstanding for {academicYear} ({currentTerm}). Kindly settle the owing balance via Paystack or the school accounts desk.
+                School fees are outstanding for {academicYear} ({formatTermLabel(currentTerm)}). Kindly settle the owing balance via Paystack or the school accounts desk.
               </p>
             </div>
           </div>
@@ -315,7 +339,31 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
 
       {/* 3. TAB 1: ACADEMIC REPORT */}
       {currentTab === 'academic-report' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
+          {/* Term Selection Switcher for Report Card */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl px-4 py-3 border border-slate-200 shadow-xs print:hidden">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+              <Calendar className="w-4 h-4 text-emerald-700" />
+              <span>Select Academic Term Report:</span>
+            </div>
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+              {SCHOOL_TERMS.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  onClick={() => setSelectedReportTerm(t.value)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                    normalizeTermName(selectedReportTerm) === t.value
+                      ? 'bg-emerald-950 text-amber-400 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Printable Report Card Sheet */}
           <div
             id="parent-ward-report-sheet"
@@ -357,7 +405,7 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
                 <div>
                   <span className="text-emerald-900 text-[9px] print:text-[8pt] uppercase font-bold block">Academic Period &amp; Position</span>
                   <span className="font-bold text-slate-900">
-                    {academicYear} • {currentTerm} • <strong className="text-emerald-950">{wardClassRanking.positionLabel}</strong>
+                    {academicYear} • {formatTermLabel(selectedReportTerm)} • <strong className="text-emerald-950">{wardClassRanking.positionLabel}</strong>
                   </span>
                 </div>
               </div>
@@ -523,29 +571,38 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 print:gap-2 pt-1 print:pt-0.5 shrink-0 print:my-1">
               <div className="p-3 print:p-1.5 rounded-xl border border-slate-200 bg-slate-50 space-y-1 print:space-y-0.5">
                 <span className="text-[10px] print:text-[7.5pt] font-bold text-slate-900 block uppercase tracking-wider">
-                  Class Teacher's Appraisal & Signature
+                  Class Teacher&apos;s General Appraisal &amp; Signature
                 </span>
                 <p className="text-[10.5px] print:text-[7.5pt] text-slate-700 italic leading-tight">
-                  {ward.classTeacher
-                    ? `Assigned Class Tutor: ${ward.classTeacher}. Performance is under active observation for this term.`
-                    : 'Class tutor remarks will be recorded upon conclusion of terminal grading.'}
+                  {wardAppraisal?.generalAppraisal?.trim()
+                    ? `"${wardAppraisal.generalAppraisal.trim()}"`
+                    : ward.classTeacher
+                    ? `Assigned Class Tutor: ${ward.classTeacher}. General appraisal for ${formatTermLabel(selectedReportTerm)} will appear here once recorded.`
+                    : `Class tutor general appraisal for ${formatTermLabel(selectedReportTerm)} will appear here once recorded.`}
                 </p>
                 <div className="pt-1.5 print:pt-1 flex items-center justify-between text-[10px] print:text-[7.5pt] text-slate-500 border-t border-slate-200">
-                  <span>Tutor: <strong>{ward.classTeacher || 'Class Tutor'}</strong></span>
-                  <span className="text-emerald-800 font-semibold">✓ Verified & Signed</span>
+                  <span>Tutor: <strong>{wardAppraisal?.updatedBy || ward.classTeacher || 'Class Tutor'}</strong></span>
+                  <span className="text-emerald-800 font-semibold">✓ Verified &amp; Signed</span>
                 </div>
               </div>
 
               <div className="p-3 print:p-1.5 rounded-xl border border-slate-200 bg-slate-50 space-y-1 print:space-y-0.5">
-                <span className="text-[10px] print:text-[7.5pt] font-bold text-slate-900 block uppercase tracking-wider">
-                  Head of School Official Endorsement
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] print:text-[7.5pt] font-bold text-slate-900 block uppercase tracking-wider">
+                    Head of School Official Endorsement ({formatTermLabel(selectedReportTerm)})
+                  </span>
+                  {wardAppraisal?.promotionStatus === 'Promoted' && wardAppraisal.promotedToClass && (
+                    <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-full border border-emerald-300">
+                      Promoted → {wardAppraisal.promotedToClass}
+                    </span>
+                  )}
+                </div>
                 <p className="text-[10.5px] print:text-[7.5pt] text-slate-700 italic leading-tight">
-                  "Grace White Dove School Complex is dedicated to providing holistic, values-driven education for academic and moral excellence."
+                  {getHeadOfSchoolEndorsementRemark(selectedReportTerm, wardAppraisal, ward.className)}
                 </p>
                 <div className="pt-1.5 print:pt-1 flex items-center justify-between text-[10px] print:text-[7.5pt] text-slate-500 border-t border-slate-200">
                   <span>Head of School: <strong>Diana Adu-Boahen (M.Ed)</strong></span>
-                  <span className="text-amber-800 font-semibold">★ Official Stamp & Seal</span>
+                  <span className="text-amber-800 font-semibold">★ Official Stamp &amp; Seal</span>
                 </div>
               </div>
             </div>

@@ -49,6 +49,16 @@ import {
   calculateStudentClassRanking,
   getClassRawScoreLeaderboard
 } from '../../utils/classRanking';
+import {
+  SCHOOL_TERMS,
+  formatTermLabel,
+  normalizeTermName,
+  isThirdTerm,
+  getPromotionTargetOptions,
+  getNextPromotionClass,
+  getHeadOfSchoolEndorsementRemark,
+  findStudentReportAppraisal
+} from '../../utils/termHelpers';
 
 export const ExamManagement: React.FC = () => {
   const {
@@ -61,9 +71,13 @@ export const ExamManagement: React.FC = () => {
     students,
     academicYear,
     currentTerm,
+    setCurrentTerm,
     currentUser,
     activeRole,
-    classes
+    classes,
+    reportAppraisals,
+    saveReportAppraisal,
+    promoteStudentsManual
   } = useSchool();
 
   const isSuperAdmin = activeRole === 'Super Admin' || currentUser?.role === 'Super Admin' || currentUser?.isSuperAdmin;
@@ -165,6 +179,12 @@ export const ExamManagement: React.FC = () => {
   const [tempScores, setTempScores] = useState<
     Record<string, { rawScore: number; specialStatus?: 'None' | 'IC' | 'Audit'; remarks?: string }>
   >({});
+  const [marksSavedBanner, setMarksSavedBanner] = useState<string | null>(null);
+  const [appraisalDraft, setAppraisalDraft] = useState<string>('');
+  const [appraisalSavedMsg, setAppraisalSavedMsg] = useState<string | null>(null);
+  const [reportPromoOutcome, setReportPromoOutcome] = useState<'Promoted' | 'Retained' | 'Graduated'>('Promoted');
+  const [reportPromoTarget, setReportPromoTarget] = useState<string>('');
+  const [reportPromoMsg, setReportPromoMsg] = useState<string | null>(null);
 
   const handleScoreChange = (
     studentId: string,
@@ -185,7 +205,7 @@ export const ExamManagement: React.FC = () => {
 
   const handleSaveMarks = () => {
     const newMarks: Omit<MarkEntry, 'id'>[] = classStudents.map((std) => {
-      const existing = getMarksForStudent(std, marks, { examId: selectedExam, deduplicateBySubject: false }).find(
+      const existing = getMarksForStudent(std, marks, { examId: selectedExam, term: currentTerm, deduplicateBySubject: false }).find(
         (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedSubject.toLowerCase()
       );
       const entry = tempScores[std.id];
@@ -240,13 +260,16 @@ export const ExamManagement: React.FC = () => {
         specialStatus,
         remarks: userRemarks,
         remark: userRemarks,
-        term: currentTerm,
+        term: normalizeTermName(currentTerm),
         academicYear
       };
     });
 
     bulkRecordMarks(newMarks);
-    alert(`Successfully committed marks for ${newMarks.length} students in ${selectedSubject}! Report cards are now live in Student Profiles and the Parent Portal.`);
+    setMarksSavedBanner(
+      `Saved ${formatTermLabel(currentTerm)} marks for ${newMarks.length} student(s) in ${selectedSubject}. Report cards updated across Student Profiles and the Parent Portal.`
+    );
+    setTimeout(() => setMarksSavedBanner(null), 5000);
   };
 
   const fallbackReportStudent: Student = {
@@ -277,10 +300,33 @@ export const ExamManagement: React.FC = () => {
     students[0] ||
     fallbackReportStudent;
 
+  const currentReportAppraisal = React.useMemo(
+    () =>
+      findStudentReportAppraisal(
+        currentReportStudent?.id,
+        currentReportStudent?.admissionNo,
+        currentTerm,
+        academicYear,
+        reportAppraisals
+      ),
+    [currentReportStudent?.id, currentReportStudent?.admissionNo, currentTerm, academicYear, reportAppraisals]
+  );
+
+  React.useEffect(() => {
+    setAppraisalDraft(currentReportAppraisal?.generalAppraisal || '');
+  }, [currentReportStudent?.id, currentTerm, currentReportAppraisal?.generalAppraisal]);
+
+  React.useEffect(() => {
+    const nextCls = getNextPromotionClass(currentReportStudent?.className, classes);
+    setReportPromoTarget(nextCls);
+    setReportPromoOutcome(nextCls === 'Graduated (Alumni)' ? 'Graduated' : 'Promoted');
+  }, [currentReportStudent?.id, currentReportStudent?.className, classes]);
+
   const isStudentLowerPrimary = isLowerPrimaryOrPreschool(currentReportStudent?.className);
   
-  // Real recorded marks for this student across all filled subjects
+  // Real recorded marks for this student across all filled subjects for the selected term
   const studentMarks: MarkEntry[] = getMarksForStudent(currentReportStudent, marks, {
+    term: currentTerm,
     deduplicateBySubject: true
   });
 
@@ -304,8 +350,8 @@ export const ExamManagement: React.FC = () => {
 
   // Class-by-class cumulative raw score & comparative class position for report student
   const reportStudentRanking = React.useMemo(
-    () => calculateStudentClassRanking(currentReportStudent, students, marks),
-    [currentReportStudent, students, marks]
+    () => calculateStudentClassRanking(currentReportStudent, students, marks, { term: currentTerm }),
+    [currentReportStudent, students, marks, currentTerm]
   );
 
   // Distinct class groups authorized for the Class Positions & Raw Scores tab
@@ -359,7 +405,29 @@ export const ExamManagement: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex bg-emerald-950/5 p-1 rounded-xl border border-slate-200 gap-1">
+            {SCHOOL_TERMS.map((termOpt) => {
+              const isActiveTerm = normalizeTermName(currentTerm) === termOpt.value;
+              return (
+                <button
+                  key={termOpt.value}
+                  type="button"
+                  onClick={() => {
+                    setCurrentTerm(termOpt.value);
+                    setTempScores({});
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    isActiveTerm
+                      ? 'bg-emerald-900 text-amber-300 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  {termOpt.label}
+                </button>
+              );
+            })}
+          </div>
           <button
             onClick={() => setActiveTab('report-card')}
             className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
@@ -541,8 +609,42 @@ export const ExamManagement: React.FC = () => {
             </div>
           )}
 
+          {marksSavedBanner && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{marksSavedBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMarksSavedBanner(null)}
+                className="text-emerald-700 hover:text-emerald-950 font-semibold cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <span className="font-semibold text-slate-600 mr-2">Term:</span>
+                <select
+                  value={normalizeTermName(currentTerm)}
+                  onChange={(e) => {
+                    setCurrentTerm(e.target.value);
+                    setTempScores({});
+                  }}
+                  className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
+                >
+                  {SCHOOL_TERMS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <span className="font-semibold text-slate-600 mr-2">Exam:</span>
                 <select
@@ -550,7 +652,7 @@ export const ExamManagement: React.FC = () => {
                   onChange={(e) => setSelectedExam(e.target.value)}
                   className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-bold text-slate-800 cursor-pointer"
                 >
-                  <option value="term-exam-01">Terminal Examination ({currentTerm})</option>
+                  <option value="term-exam-01">Terminal Examination ({formatTermLabel(currentTerm)})</option>
                   <option value="mid-term-01">Mid-Term Assessment</option>
                   <option value="class-assessment-01">Monthly Class Assessment</option>
                   <option value="mock-jhs-01">JHS BECE Mock Examination</option>
@@ -701,7 +803,7 @@ export const ExamManagement: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {classStudents.map((std) => {
-                    const existing = getMarksForStudent(std, marks, { examId: selectedExam, deduplicateBySubject: false }).find(
+                    const existing = getMarksForStudent(std, marks, { examId: selectedExam, term: currentTerm, deduplicateBySubject: false }).find(
                       (m) => (m.subject || m.subjectName || '').toLowerCase() === selectedSubject.toLowerCase()
                     );
                     const rawSc = tempScores[std.id]?.rawScore ?? existing?.totalScore ?? existing?.score ?? 85;
@@ -709,7 +811,7 @@ export const ExamManagement: React.FC = () => {
                     const totalSc = Math.min(100, Math.max(0, rawSc));
                     const gradeResult = calculateGradeForClass(totalSc, selectedClass, specialStatus);
                     const remarksVal = tempScores[std.id]?.remarks ?? existing?.remarks ?? '';
-                    const stdRanking = calculateStudentClassRanking(std, students, marks);
+                    const stdRanking = calculateStudentClassRanking(std, students, marks, { term: currentTerm });
 
                     return (
                       <tr key={std.id} className="hover:bg-slate-50 transition-colors">
@@ -839,6 +941,21 @@ export const ExamManagement: React.FC = () => {
               </div>
 
               <div>
+                <span className="font-semibold text-slate-600 mr-2">Term:</span>
+                <select
+                  value={normalizeTermName(currentTerm)}
+                  onChange={(e) => setCurrentTerm(e.target.value)}
+                  className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
+                >
+                  {SCHOOL_TERMS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <span className="font-semibold text-slate-600 mr-2">Score Scope:</span>
                 <select
                   value={rankingExamFilter}
@@ -846,7 +963,7 @@ export const ExamManagement: React.FC = () => {
                   className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-bold text-slate-800 cursor-pointer"
                 >
                   <option value="all">All Recorded Subjects Combined (Cumulative Raw Score)</option>
-                  <option value="term-exam-01">Terminal Examination ({currentTerm})</option>
+                  <option value="term-exam-01">Terminal Examination ({formatTermLabel(currentTerm)})</option>
                   <option value="mid-term-01">Mid-Term Assessment</option>
                   <option value="class-assessment-01">Monthly Class Assessment</option>
                   <option value="mock-jhs-01">JHS BECE Mock Examination</option>
@@ -859,7 +976,7 @@ export const ExamManagement: React.FC = () => {
               onClick={() =>
                 printReportSheet(
                   'class-by-class-ranking-sheet',
-                  `Grace White Dove Class Raw Score Positions - ${rankingClassFilter === 'All' ? 'All Classes' : rankingClassFilter}`
+                  `Grace White Dove Class Raw Score Positions - ${rankingClassFilter === 'All' ? 'All Classes' : rankingClassFilter} (${formatTermLabel(currentTerm)})`
                 )
               }
               className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer"
@@ -872,7 +989,8 @@ export const ExamManagement: React.FC = () => {
           <div id="class-by-class-ranking-sheet" className="space-y-6">
             {rankingClassNames.map((clsName) => {
               const leaderboard = getClassRawScoreLeaderboard(clsName, students, marks, {
-                examId: rankingExamFilter
+                examId: rankingExamFilter,
+                term: currentTerm
               });
               if (leaderboard.length === 0) return null;
 
@@ -1015,7 +1133,7 @@ export const ExamManagement: React.FC = () => {
             })}
 
             {rankingClassNames.every(
-              (clsName) => getClassRawScoreLeaderboard(clsName, students, marks, { examId: rankingExamFilter }).length === 0
+              (clsName) => getClassRawScoreLeaderboard(clsName, students, marks, { examId: rankingExamFilter, term: currentTerm }).length === 0
             ) && (
               <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2">
                 <Users className="w-8 h-8 text-slate-300 mx-auto" />
@@ -1084,6 +1202,21 @@ export const ExamManagement: React.FC = () => {
                     </optgroup>
                   </select>
                 )}
+              </div>
+
+              <div>
+                <span className="font-semibold text-slate-600 mr-2">Term:</span>
+                <select
+                  value={normalizeTermName(currentTerm)}
+                  onChange={(e) => setCurrentTerm(e.target.value)}
+                  className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
+                >
+                  {SCHOOL_TERMS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -1189,8 +1322,8 @@ export const ExamManagement: React.FC = () => {
 
               <div className="inline-block bg-emerald-950 text-amber-400 text-[10px] print:text-[9pt] font-black uppercase px-3 py-0.5 rounded-full tracking-wider mt-0.5">
                 {isStudentLowerPrimary 
-                  ? `Pre-School & Lower Primary Academic Transcript • ${currentTerm} (${academicYear})`
-                  : `Upper Primary & JHS Standard Academic Transcript • ${currentTerm} (${academicYear})`}
+                  ? `Pre-School & Lower Primary Academic Transcript • ${formatTermLabel(currentTerm)} (${academicYear})`
+                  : `Upper Primary & JHS Standard Academic Transcript • ${formatTermLabel(currentTerm)} (${academicYear})`}
               </div>
             </div>
 
@@ -1401,26 +1534,129 @@ export const ExamManagement: React.FC = () => {
 
             {/* 6. Qualitative Appraisal, Signatures & Stamp */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 print:gap-2 pt-1 print:pt-0.5 shrink-0 print:my-1">
-              <div className="border border-slate-300 rounded-xl p-3 print:p-1.5 space-y-1 print:space-y-0.5 bg-white text-xs print:text-[8pt]">
-                <span className="font-bold text-emerald-950 block text-[10px] print:text-[7.5pt] uppercase tracking-wider">
-                  Class Teacher's General Appraisal:
-                </span>
-                <p className="text-slate-700 italic text-[10.5px] print:text-[7.5pt] leading-tight">
-                  "Demonstrates remarkable intellectual dedication, keen curiosity, and exemplary manners. Participates actively in all academic activities. Keep up the brilliant effort!"
+              <div className="border border-slate-300 rounded-xl p-3 print:p-1.5 space-y-1.5 print:space-y-0.5 bg-white text-xs print:text-[8pt]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-950 block text-[10px] print:text-[7.5pt] uppercase tracking-wider">
+                    Class Teacher&apos;s General Appraisal ({formatTermLabel(currentTerm)}):
+                  </span>
+                  {appraisalSavedMsg && (
+                    <span className="text-[10px] font-bold text-emerald-700 print:hidden">
+                      {appraisalSavedMsg}
+                    </span>
+                  )}
+                </div>
+
+                {/* Printable / Saved Text */}
+                <p className="text-slate-700 italic text-[10.5px] print:text-[7.5pt] leading-tight hidden print:block">
+                  {appraisalDraft.trim() || currentReportAppraisal?.generalAppraisal || 'No general appraisal entered yet for this term.'}
                 </p>
+
+                {/* Interactive Manual Entry on Screen */}
+                <div className="space-y-1.5 print:hidden">
+                  <textarea
+                    rows={3}
+                    value={appraisalDraft}
+                    onChange={(e) => setAppraisalDraft(e.target.value)}
+                    placeholder={`Enter Class Teacher's General Appraisal for ${currentReportStudent.firstName} (${formatTermLabel(currentTerm)})...`}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-400">
+                      {currentReportAppraisal?.generalAppraisal ? 'Saved to report card & parent portal' : 'Type appraisal and click Save'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveReportAppraisal({
+                          studentId: currentReportStudent.id,
+                          admissionNo: currentReportStudent.admissionNo,
+                          studentName: `${currentReportStudent.firstName} ${currentReportStudent.lastName}`,
+                          className: currentReportStudent.className,
+                          term: currentTerm,
+                          academicYear,
+                          generalAppraisal: appraisalDraft.trim(),
+                          teacherName: currentUser?.name || currentReportStudent.classTeacher
+                        });
+                        setAppraisalSavedMsg('Saved!');
+                        setTimeout(() => setAppraisalSavedMsg(null), 3000);
+                      }}
+                      className="px-3 py-1 bg-emerald-800 hover:bg-emerald-900 text-white font-bold rounded-lg text-[10px] flex items-center gap-1 cursor-pointer shadow-2xs"
+                    >
+                      <CheckCircle className="w-3 h-3 text-amber-300" />
+                      Save Appraisal
+                    </button>
+                  </div>
+                </div>
+
                 <div className="pt-1.5 print:pt-1 text-[10px] print:text-[7.5pt] text-slate-500 border-t border-slate-200 flex justify-between items-center">
                   <span>Class Teacher Signature</span>
-                  <span className="font-mono text-slate-700 font-semibold">✓ Signed: _________________</span>
+                  <span className="font-mono text-slate-700 font-semibold">
+                    ✓ {currentReportAppraisal?.teacherName || currentReportStudent.classTeacher || '_________________'}
+                  </span>
                 </div>
               </div>
 
-              <div className="border border-slate-300 rounded-xl p-3 print:p-1.5 space-y-1 print:space-y-0.5 bg-white text-xs print:text-[8pt]">
+              <div className="border border-slate-300 rounded-xl p-3 print:p-1.5 space-y-1.5 print:space-y-0.5 bg-white text-xs print:text-[8pt]">
                 <span className="font-bold text-emerald-950 block text-[10px] print:text-[7.5pt] uppercase tracking-wider">
-                  Head of School Official Endorsement:
+                  Head of School Official Endorsement ({formatTermLabel(currentTerm)}):
                 </span>
                 <p className="text-slate-700 italic text-[10.5px] print:text-[7.5pt] leading-tight">
-                  "Promoted to next grade level with commendation for excellence. Grace White Dove School Complex continues to nurture values-driven academic distinction."
+                  &ldquo;{getHeadOfSchoolEndorsementRemark(currentTerm, currentReportAppraisal, currentReportStudent.className)}&rdquo;
                 </p>
+
+                {/* Manual 3rd Term Single-Student Promotion Action on Report Card */}
+                {isThirdTerm(currentTerm) && (isTeacher || isAdmin) && (
+                  <div className="pt-1.5 border-t border-slate-100 space-y-1.5 print:hidden">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={reportPromoOutcome}
+                        onChange={(e) => {
+                          const val = e.target.value as 'Promoted' | 'Retained' | 'Graduated';
+                          setReportPromoOutcome(val);
+                          if (val === 'Graduated') setReportPromoTarget('Graduated (Alumni)');
+                        }}
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-800"
+                      >
+                        <option value="Promoted">Promote to:</option>
+                        <option value="Retained">Retain in Class</option>
+                        <option value="Graduated">Graduate</option>
+                      </select>
+                      {reportPromoOutcome === 'Promoted' && (
+                        <select
+                          value={reportPromoTarget}
+                          onChange={(e) => setReportPromoTarget(e.target.value)}
+                          className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-800 max-w-[150px]"
+                        >
+                          {getPromotionTargetOptions(classes).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          promoteStudentsManual(
+                            [currentReportStudent.id],
+                            reportPromoOutcome === 'Promoted' ? reportPromoTarget : '',
+                            reportPromoOutcome,
+                            currentTerm
+                          );
+                          setReportPromoMsg(`Updated (${reportPromoOutcome})`);
+                          setTimeout(() => setReportPromoMsg(null), 3500);
+                        }}
+                        className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-emerald-950 font-bold rounded-lg text-[10px] cursor-pointer"
+                      >
+                        Apply 3rd Term Decision
+                      </button>
+                      {reportPromoMsg && (
+                        <span className="text-[10px] font-bold text-emerald-700">{reportPromoMsg}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="pt-1.5 print:pt-1 text-[10px] print:text-[7.5pt] text-slate-500 border-t border-slate-200 flex justify-between items-center">
                   <span>Headmistress: <strong>Diana Adu-Boahen (M.Ed)</strong></span>
                   <span className="font-bold text-amber-900">[OFFICIAL SEAL AFFIXED]</span>

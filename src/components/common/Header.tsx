@@ -25,6 +25,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { StaffPhotoUploader } from './StaffPhotoUploader';
+import { SCHOOL_TERMS, formatTermLabel } from '../../utils/termHelpers';
 
 export const Header: React.FC<{ onOpenMobileSidebar?: () => void; onOpenPaystack?: () => void; onOpenGateScanner?: () => void }> = ({
   onOpenMobileSidebar,
@@ -129,20 +130,27 @@ export const Header: React.FC<{ onOpenMobileSidebar?: () => void; onOpenPaystack
             <span className={`w-1.5 h-1.5 rounded-full ${isSyncing ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`} />
           </button>
 
-          {/* Term / Academic Year Pill */}
-          <div className="hidden xl:flex items-center gap-1.5 bg-emerald-800/80 px-2.5 py-1.5 rounded-lg border border-emerald-700 text-xs">
-            <Calendar className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-emerald-200 font-medium">{academicYear}</span>
-            <span className="text-emerald-500">•</span>
-            <select
-              value={currentTerm}
-              onChange={(e) => setCurrentTerm(e.target.value)}
-              className="bg-transparent text-amber-300 font-bold focus:outline-none cursor-pointer text-xs"
-            >
-              <option value="Term 1" className="bg-emerald-900 text-white">Term 1</option>
-              <option value="Term 2" className="bg-emerald-900 text-white">Term 2</option>
-              <option value="Term 3" className="bg-emerald-900 text-white">Term 3</option>
-            </select>
+          {/* Term / Academic Year Selector */}
+          <div className="flex items-center gap-1.5 bg-emerald-800/80 px-2 sm:px-2.5 py-1.5 rounded-lg border border-emerald-700 text-xs">
+            <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="text-emerald-200 font-medium hidden lg:inline">{academicYear}</span>
+            <span className="text-emerald-500 hidden lg:inline">•</span>
+            {activeRole === 'Parent' ? (
+              <span className="text-amber-300 font-bold text-xs">{formatTermLabel(currentTerm)}</span>
+            ) : (
+              <select
+                value={currentTerm}
+                onChange={(e) => setCurrentTerm(e.target.value)}
+                aria-label="Select Academic Term"
+                className="bg-transparent text-amber-300 font-bold focus:outline-none cursor-pointer text-xs"
+              >
+                {SCHOOL_TERMS.map((t) => (
+                  <option key={t.value} value={t.value} className="bg-emerald-900 text-white">
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {/* Quick Action Button (Strictly only for Admin / Head of School — Teachers & Parents do NOT have Quick Action) */}

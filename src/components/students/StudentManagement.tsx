@@ -54,6 +54,13 @@ import {
 } from '../../utils/jhsGrading';
 import { SchoolLogo } from '../common/SchoolLogo';
 import { printReportSheet } from '../../utils/printUtils';
+import {
+  SCHOOL_TERMS,
+  formatTermLabel,
+  normalizeTermName,
+  getHeadOfSchoolEndorsementRemark,
+  findStudentReportAppraisal
+} from '../../utils/termHelpers';
 
 export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: Student) => void }> = ({
   onOpenPaystackForStudent
@@ -77,7 +84,9 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
     activeRole,
     updateStudentArrears,
     reassignStudentClass,
-    bulkReassignStudentsClass
+    bulkReassignStudentsClass,
+    reportAppraisals,
+    saveReportAppraisal
   } = useSchool();
 
   const isSuperAdmin = activeRole === 'Super Admin' || currentUser?.role === 'Super Admin' || currentUser?.isSuperAdmin;
@@ -126,6 +135,31 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
   const [isIdGeneratorOpen, setIsIdGeneratorOpen] = useState<boolean>(false);
   const [selectedIdCardStudent, setSelectedIdCardStudent] = useState<Student | null>(null);
   const [quickPhotoStudent, setQuickPhotoStudent] = useState<Student | null>(null);
+
+  // Student Profile Terminal Report Card State
+  const [profileReportTerm, setProfileReportTerm] = useState<string>(() => normalizeTermName(currentTerm));
+  const [profileAppraisalText, setProfileAppraisalText] = useState<string>('');
+  const [profileAppraisalSavedToast, setProfileAppraisalSavedToast] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    setProfileReportTerm(normalizeTermName(currentTerm));
+  }, [currentTerm]);
+
+  const activeProfileAppraisal = React.useMemo(() => {
+    if (!activeStudentProfile) return undefined;
+    return findStudentReportAppraisal(
+      activeStudentProfile.id,
+      activeStudentProfile.admissionNo,
+      profileReportTerm,
+      academicYear,
+      reportAppraisals
+    );
+  }, [activeStudentProfile, profileReportTerm, academicYear, reportAppraisals]);
+
+  React.useEffect(() => {
+    setProfileAppraisalText(activeProfileAppraisal?.generalAppraisal || '');
+    setProfileAppraisalSavedToast(false);
+  }, [activeStudentProfile?.id, profileReportTerm, activeProfileAppraisal?.generalAppraisal]);
 
   // Form State
   const [formData, setFormData] = useState<{
@@ -993,6 +1027,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
               {/* TAB 1: TERMINAL REPORT CARD + 3-TERM ACADEMIC PROGRESS */}
               {profileActiveTab === 'academics' && (() => {
                 const studentReportMarks = getMarksForStudent(activeStudentProfile, marks, {
+                  term: profileReportTerm,
                   deduplicateBySubject: true
                 });
                 const isLower = isLowerPrimaryOrPreschool(activeStudentProfile.className);
@@ -1010,8 +1045,28 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                 const studentClassRanking = calculateStudentClassRanking(
                   activeStudentProfile,
                   students,
-                  marks
+                  marks,
+                  { term: profileReportTerm }
                 );
+                const canEditAppraisal =
+                  isTeacher ||
+                  isSuperAdmin ||
+                  activeRole === 'Admin' ||
+                  currentUser?.role === 'Admin';
+                const handleSaveProfileAppraisal = () => {
+                  saveReportAppraisal({
+                    studentId: activeStudentProfile.id,
+                    admissionNo: activeStudentProfile.admissionNo,
+                    studentName: `${activeStudentProfile.firstName} ${activeStudentProfile.lastName}`.trim(),
+                    className: activeStudentProfile.className,
+                    academicYear,
+                    term: profileReportTerm,
+                    generalAppraisal: profileAppraisalText.trim(),
+                    teacherName: currentUser?.name || activeStudentProfile.classTeacher || activeRole || 'Class Teacher'
+                  });
+                  setProfileAppraisalSavedToast(true);
+                  setTimeout(() => setProfileAppraisalSavedToast(false), 3000);
+                };
 
                 return (
                   <div className="space-y-5 animate-in fade-in duration-150">
@@ -1027,26 +1082,44 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                               Official Student Terminal Report Card
                             </h4>
                             <p className="text-[11px] text-emerald-200">
-                              {activeStudentProfile.className} • {academicYear} ({currentTerm}) •{' '}
+                              {activeStudentProfile.className} • {academicYear} ({formatTermLabel(profileReportTerm)}) •{' '}
                               {studentReportMarks.length} Subject(s) Filled
                             </p>
                           </div>
                         </div>
-                        {studentReportMarks.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              printReportSheet(
-                                'student-profile-report-sheet',
-                                `Report Card - ${activeStudentProfile.firstName} ${activeStudentProfile.lastName}`
-                              )
-                            }
-                            className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold text-xs rounded-lg flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            Print Report Card
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2 print:hidden">
+                          <div className="inline-flex items-center bg-emerald-900/90 border border-emerald-700 rounded-lg p-0.5">
+                            {SCHOOL_TERMS.map((t) => (
+                              <button
+                                key={t.value}
+                                type="button"
+                                onClick={() => setProfileReportTerm(t.value)}
+                                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                  normalizeTermName(profileReportTerm) === t.value
+                                    ? 'bg-amber-400 text-emerald-950 shadow-xs'
+                                    : 'text-emerald-100 hover:bg-emerald-800'
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            ))}
+                          </div>
+                          {studentReportMarks.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                printReportSheet(
+                                  'student-profile-report-sheet',
+                                  `Report Card - ${activeStudentProfile.firstName} ${activeStudentProfile.lastName} (${formatTermLabel(profileReportTerm)})`
+                                )
+                              }
+                              className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold text-xs rounded-lg flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              Print Report Card
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div id="student-profile-report-sheet" className="p-4 space-y-3">
@@ -1059,7 +1132,7 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                             <p className="text-xs text-slate-600">
                               Official Student Report Card • {activeStudentProfile.firstName}{' '}
                               {activeStudentProfile.lastName} ({activeStudentProfile.admissionNo}) •{' '}
-                              {activeStudentProfile.className} • {academicYear} ({currentTerm})
+                              {activeStudentProfile.className} • {academicYear} ({formatTermLabel(profileReportTerm)})
                             </p>
                           </div>
                         </div>
@@ -1190,13 +1263,79 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                           <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-1">
                             <Award className="w-7 h-7 text-slate-300 mx-auto" />
                             <p className="text-xs font-bold text-slate-700">
-                              No Report Card Marks Recorded Yet
+                              No Report Card Marks Recorded for {formatTermLabel(profileReportTerm)} Yet
                             </p>
                             <p className="text-[11px] text-slate-500">
-                              Once teachers enter and save subject marks for {activeStudentProfile.firstName}, the full report card appears here and in the Parent Portal.
+                              Once teachers enter and save subject marks for {activeStudentProfile.firstName} in {formatTermLabel(profileReportTerm)}, the full report card appears here and in the Parent Portal.
                             </p>
                           </div>
                         )}
+
+                        {/* General Appraisal & Head of School Official Endorsement */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-bold text-slate-900 uppercase tracking-wider">
+                                Class Teacher&apos;s General Appraisal ({formatTermLabel(profileReportTerm)})
+                              </span>
+                              {profileAppraisalSavedToast && (
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                                  ✓ Saved
+                                </span>
+                              )}
+                            </div>
+
+                            {canEditAppraisal ? (
+                              <div className="space-y-2 print:hidden">
+                                <textarea
+                                  rows={2}
+                                  value={profileAppraisalText}
+                                  onChange={(e) => setProfileAppraisalText(e.target.value)}
+                                  placeholder={`Enter manual general appraisal for ${activeStudentProfile.firstName} (${formatTermLabel(profileReportTerm)})...`}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                />
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] text-slate-500">
+                                    Class Tutor: <strong>{activeStudentProfile.classTeacher || 'Assigned Tutor'}</strong>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={handleSaveProfileAppraisal}
+                                    className="px-3 py-1 bg-emerald-900 hover:bg-emerald-950 text-white text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Save className="w-3 h-3" />
+                                    Save Appraisal
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+
+                            <p className={`text-xs text-slate-700 italic leading-relaxed ${canEditAppraisal ? 'hidden print:block' : ''}`}>
+                              {activeProfileAppraisal?.generalAppraisal?.trim()
+                                ? `"${activeProfileAppraisal.generalAppraisal.trim()}"`
+                                : 'No manual general appraisal recorded for this term yet.'}
+                            </p>
+                          </div>
+
+                          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5 flex flex-col justify-between">
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-900 block uppercase tracking-wider mb-1">
+                                Head of School Official Endorsement ({formatTermLabel(profileReportTerm)})
+                              </span>
+                              <p className="text-xs text-slate-700 italic leading-relaxed">
+                                {getHeadOfSchoolEndorsementRemark(
+                                  profileReportTerm,
+                                  activeProfileAppraisal,
+                                  activeStudentProfile.className
+                                )}
+                              </p>
+                            </div>
+                            <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
+                              <span>Head of School: <strong>Diana Adu-Boahen (M.Ed)</strong></span>
+                              <span className="text-amber-800 font-semibold">★ Official Endorsement</span>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
 

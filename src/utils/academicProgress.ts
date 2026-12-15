@@ -137,7 +137,7 @@ export function calculateStudentThreeTermsProgress(
 
   studentMarks.forEach((m) => {
     const exam = allExams.find((e) => e.id === m.examId);
-    const term = exam?.term || '';
+    const term = m.term || exam?.term || '';
     if (term.toLowerCase().includes('1')) {
       term1Marks.push(m);
     } else if (term.toLowerCase().includes('2')) {
@@ -212,7 +212,7 @@ export function calculateStudentThreeTermsProgress(
     if (allStudents.length > 0 && marksToUse.length > 0) {
       const termMarksPool = allMarks.filter((m) => {
         const exam = allExams.find((e) => e.id === m.examId);
-        const term = (exam?.term || m.term || '').toLowerCase();
+        const term = (m.term || exam?.term || '').toLowerCase();
         if (termName === 'Term 1') return term.includes('1');
         if (termName === 'Term 2') return term.includes('2');
         return term.includes('3') || term === '';

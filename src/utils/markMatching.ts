@@ -1,5 +1,6 @@
 import { AuthUser, MarkEntry, Student } from '../types';
 import { normalizeClassKey } from './classAccess';
+import { normalizeTermName } from './termHelpers';
 
 export function sanitizeFirestoreIdPart(value: string): string {
   return (value || 'default')
@@ -12,13 +13,24 @@ export function sanitizeFirestoreIdPart(value: string): string {
 
 /**
  * Generates a collision-free deterministic document ID for a student's mark entry
- * scoped by exam, student ID, and subject.
+ * scoped by term, exam, student ID, and subject.
+ * Preserves legacy `mrk-{exam}-{student}-{subject}` format for Term 1 for full backward compatibility.
  */
-export function buildDeterministicMarkId(examId: string, studentId: string, subject: string): string {
+export function buildDeterministicMarkId(
+  examId: string,
+  studentId: string,
+  subject: string,
+  term?: string
+): string {
   const ex = sanitizeFirestoreIdPart(examId || 'term-exam-01');
   const st = sanitizeFirestoreIdPart(studentId || 'student');
   const sb = sanitizeFirestoreIdPart(subject || 'subject');
-  return `mrk-${ex}-${st}-${sb}`;
+  const normTerm = term ? normalizeTermName(term) : 'Term 1';
+  if (normTerm === 'Term 1') {
+    return `mrk-${ex}-${st}-${sb}`;
+  }
+  const tm = sanitizeFirestoreIdPart(normTerm);
+  return `mrk-${tm}-${ex}-${st}-${sb}`;
 }
 
 export function normalizePhoneDigits(phone?: string): string {
@@ -102,6 +114,7 @@ export function getMarksForStudent(
   allMarks: MarkEntry[] = [],
   options?: {
     examId?: string;
+    term?: string;
     deduplicateBySubject?: boolean;
   }
 ): MarkEntry[] {
@@ -133,6 +146,11 @@ export function getMarksForStudent(
   if (options?.examId && options.examId !== 'all') {
     const targetExam = options.examId.trim().toLowerCase();
     matched = matched.filter((m) => !m.examId || m.examId.trim().toLowerCase() === targetExam);
+  }
+
+  if (options?.term && options.term.toLowerCase() !== 'all') {
+    const targetTerm = normalizeTermName(options.term);
+    matched = matched.filter((m) => normalizeTermName(m.term || 'Term 1') === targetTerm);
   }
 
   const deduplicate = options?.deduplicateBySubject ?? true;

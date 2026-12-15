@@ -116,7 +116,7 @@ export function getClassRawScoreLeaderboard(
   className: string,
   allStudents: Student[] = [],
   allMarks: MarkEntry[] = [],
-  options?: { examId?: string }
+  options?: { examId?: string; term?: string }
 ): ClassLeaderboardEntry[] {
   const classmates = (allStudents || []).filter((s) => isSameLogicalClass(s.className, className));
   if (classmates.length === 0) return [];
@@ -124,6 +124,7 @@ export function getClassRawScoreLeaderboard(
   const entries: ClassLeaderboardEntry[] = classmates.map((student) => {
     const studentMarks = getMarksForStudent(student, allMarks, {
       examId: options?.examId,
+      term: options?.term,
       deduplicateBySubject: true
     });
     const metrics = computeStudentRawScoreMetrics(studentMarks);
@@ -189,7 +190,7 @@ export function calculateStudentClassRanking(
   student: Student | null | undefined,
   allStudents: Student[] = [],
   allMarks: MarkEntry[] = [],
-  options?: { examId?: string }
+  options?: { examId?: string; term?: string }
 ): StudentClassRankSummary {
   const safeStudent: Student = student || {
     id: 'unknown',
@@ -278,6 +279,7 @@ export function calculateStudentClassRanking(
   // Fallback if student isn't in allStudents array
   const ownMarks = getMarksForStudent(safeStudent, allMarks, {
     examId: options?.examId,
+    term: options?.term,
     deduplicateBySubject: true
   });
   const ownMetrics = computeStudentRawScoreMetrics(ownMarks);

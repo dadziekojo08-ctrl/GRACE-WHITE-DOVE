@@ -41,6 +41,11 @@ import { OfficialPaymentReceiptModal } from '../fees/OfficialPaymentReceiptModal
 import { downloadPaymentReceiptPdf } from '../../utils/receiptPdfGenerator';
 import { getParentWards, getMarksForStudent } from '../../utils/markMatching';
 import { calculateStudentClassRanking } from '../../utils/classRanking';
+import {
+  formatTermLabel,
+  getHeadOfSchoolEndorsementRemark,
+  findStudentReportAppraisal
+} from '../../utils/termHelpers';
 
 export const ParentDashboard: React.FC = () => {
   const {
@@ -53,7 +58,8 @@ export const ParentDashboard: React.FC = () => {
     calendarEvents,
     setActiveTab,
     academicYear,
-    currentTerm
+    currentTerm,
+    reportAppraisals
   } = useSchool();
 
   const fallbackWard: Student = {
@@ -140,10 +146,10 @@ export const ParentDashboard: React.FC = () => {
     });
   };
 
-  // Dynamic Ward Marks (matched by studentId, admissionNo, or studentName fallback)
+  // Dynamic Ward Marks (matched by studentId, admissionNo, or studentName fallback, scoped to current term)
   const wardMarks = useMemo(
-    () => getMarksForStudent(ward, marks, { deduplicateBySubject: true }),
-    [ward, marks]
+    () => getMarksForStudent(ward, marks, { term: currentTerm, deduplicateBySubject: true }),
+    [ward, marks, currentTerm]
   );
   const averageScore =
     wardMarks.length > 0
@@ -154,8 +160,19 @@ export const ParentDashboard: React.FC = () => {
     ? calculateLowerPrimaryGrade(averageScore)
     : calculateJHSGrade(averageScore);
   const wardClassRanking = useMemo(
-    () => calculateStudentClassRanking(ward, students, marks),
-    [ward, students, marks]
+    () => calculateStudentClassRanking(ward, students, marks, { term: currentTerm }),
+    [ward, students, marks, currentTerm]
+  );
+  const wardAppraisal = useMemo(
+    () =>
+      findStudentReportAppraisal(
+        ward.id,
+        ward.admissionNo,
+        currentTerm,
+        academicYear,
+        reportAppraisals
+      ),
+    [ward.id, ward.admissionNo, currentTerm, academicYear, reportAppraisals]
   );
 
   // Dynamic Attendance
@@ -184,7 +201,7 @@ export const ParentDashboard: React.FC = () => {
                 Parent & Guardian Portal
               </span>
               <span className="text-emerald-300 text-xs font-semibold">
-                {academicYear} • {currentTerm}
+                {academicYear} • {formatTermLabel(currentTerm)}
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
@@ -268,7 +285,7 @@ export const ParentDashboard: React.FC = () => {
               <p className="text-xs text-red-800 mt-0.5 leading-relaxed">
                 Kindly note that your ward currently has an unpaid fee balance of{' '}
                 <strong className="font-mono text-red-950">GHS {balanceDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong>{' '}
-                for {academicYear} ({currentTerm}). Please make a payment to clear this balance.
+                for {academicYear} ({formatTermLabel(currentTerm)}). Please make a payment to clear this balance.
               </p>
             </div>
           </div>
@@ -401,7 +418,7 @@ export const ParentDashboard: React.FC = () => {
             <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
               {attendanceRate >= 80 ? 'Regular' : 'Active Term'}
             </span>
-            <span className="text-[11px] text-slate-400">{currentTerm}</span>
+            <span className="text-[11px] text-slate-400">{formatTermLabel(currentTerm)}</span>
           </div>
         </div>
 
@@ -557,14 +574,28 @@ export const ParentDashboard: React.FC = () => {
               </div>
             )}
 
-            {/* Teacher Remarks Box */}
-            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 text-xs">
-              <span className="font-bold text-slate-800 block mb-1">Class Teacher's Status:</span>
-              <p className="text-slate-600 italic">
-                {ward.classTeacher
-                  ? `Assigned Class Tutor: ${ward.classTeacher}`
-                  : 'Teacher remarks will be appended to the official end-of-term terminal report.'}
-              </p>
+            {/* Teacher Remarks & Endorsement Box */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80">
+                <span className="font-bold text-slate-800 block mb-1">
+                  Class Teacher&apos;s General Appraisal ({formatTermLabel(currentTerm)}):
+                </span>
+                <p className="text-slate-600 italic">
+                  {wardAppraisal?.generalAppraisal?.trim()
+                    ? `"${wardAppraisal.generalAppraisal.trim()}"`
+                    : ward.classTeacher
+                    ? `Assigned Class Tutor: ${ward.classTeacher}. Appraisal will appear once entered on the report.`
+                    : 'Teacher general appraisal will be appended to the official terminal report.'}
+                </p>
+              </div>
+              <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80">
+                <span className="font-bold text-slate-800 block mb-1">
+                  Head of School Endorsement ({formatTermLabel(currentTerm)}):
+                </span>
+                <p className="text-slate-600 italic">
+                  {getHeadOfSchoolEndorsementRemark(currentTerm, wardAppraisal, ward.className)}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -581,7 +612,7 @@ export const ParentDashboard: React.FC = () => {
                 </div>
               </div>
               <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg">
-                {currentTerm}
+                {formatTermLabel(currentTerm)}
               </span>
             </div>
 
