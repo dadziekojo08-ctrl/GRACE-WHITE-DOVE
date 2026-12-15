@@ -23,7 +23,9 @@ import {
   FileText,
   Lock,
   Shield,
-  Trash2
+  Trash2,
+  Trophy,
+  Users
 } from 'lucide-react';
 import {
   JHS_GRADING_SCHEME,
@@ -43,6 +45,10 @@ import {
   normalizeClassKey
 } from '../../utils/classAccess';
 import { getMarksForStudent } from '../../utils/markMatching';
+import {
+  calculateStudentClassRanking,
+  getClassRawScoreLeaderboard
+} from '../../utils/classRanking';
 
 export const ExamManagement: React.FC = () => {
   const {
@@ -74,8 +80,15 @@ export const ExamManagement: React.FC = () => {
 
   const isJHS = React.useMemo(() => isJHSTeacher(currentUser), [currentUser]);
 
-  const [activeTab, setActiveTab] = useState<'marks-entry' | 'schedules' | 'report-card' | 'grading-scheme'>('marks-entry');
+  const [activeTab, setActiveTab] = useState<'marks-entry' | 'class-ranking' | 'schedules' | 'report-card' | 'grading-scheme'>('marks-entry');
   const [selectedExam, setSelectedExam] = useState<string>(exams[0]?.id || 'term-exam-01');
+  const [rankingClassFilter, setRankingClassFilter] = useState<string>(() => {
+    if (isTeacher && !isJHS && allowedClasses.length > 0) {
+      return allowedClasses[0].name;
+    }
+    return 'All';
+  });
+  const [rankingExamFilter, setRankingExamFilter] = useState<string>('all');
 
   // Default selected class to first allowed class
   const [selectedClass, setSelectedClass] = useState<string>(() => {
@@ -289,6 +302,43 @@ export const ExamManagement: React.FC = () => {
     ? calculateLowerPrimaryGrade(averagePercentage)
     : calculateJHSGrade(averagePercentage);
 
+  // Class-by-class cumulative raw score & comparative class position for report student
+  const reportStudentRanking = React.useMemo(
+    () => calculateStudentClassRanking(currentReportStudent, students, marks),
+    [currentReportStudent, students, marks]
+  );
+
+  // Distinct class groups authorized for the Class Positions & Raw Scores tab
+  const rankingClassNames = React.useMemo(() => {
+    const classSource = isTeacher ? allowedClasses : classes;
+    const uniqueNames: string[] = [];
+    const seenKeys = new Set<string>();
+
+    const pushClass = (rawName?: string) => {
+      if (!rawName) return;
+      const key = normalizeClassKey(rawName) || rawName.toLowerCase().trim();
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        uniqueNames.push(rawName);
+      }
+    };
+
+    classSource.forEach((c) => pushClass(c.name));
+    if (!isTeacher) {
+      students.forEach((s) => pushClass(s.className));
+    }
+
+    if (rankingClassFilter && rankingClassFilter !== 'All') {
+      const targetKey = normalizeClassKey(rankingClassFilter) || rankingClassFilter.toLowerCase().trim();
+      const matched = uniqueNames.filter(
+        (name) => (normalizeClassKey(name) || name.toLowerCase().trim()) === targetKey
+      );
+      return matched.length > 0 ? matched : [rankingClassFilter];
+    }
+
+    return uniqueNames;
+  }, [isTeacher, allowedClasses, classes, students, rankingClassFilter]);
+
   return (
     <div className="space-y-6">
       {/* Header bar */}
@@ -332,6 +382,17 @@ export const ExamManagement: React.FC = () => {
         >
           <Edit className="w-4 h-4" />
           Marks Entry & Score Sheet
+        </button>
+        <button
+          onClick={() => setActiveTab('class-ranking')}
+          className={`py-3.5 border-b-2 flex items-center gap-1.5 transition-all cursor-pointer ${
+            activeTab === 'class-ranking'
+              ? 'border-emerald-700 text-emerald-900'
+              : 'border-transparent text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Trophy className="w-4 h-4 text-amber-600" />
+          Class Positions &amp; Raw Scores
         </button>
         <button
           onClick={() => setActiveTab('report-card')}
@@ -637,6 +698,8 @@ export const ExamManagement: React.FC = () => {
                     )}
                     <th className="py-3 px-3">Interpretation</th>
                     <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3 text-center">Total Raw Score</th>
+                    <th className="py-3 px-3 text-center">Class Pos.</th>
                     <th className="py-3 px-3">Remarks / Appraisal</th>
                   </tr>
                 </thead>
@@ -650,6 +713,7 @@ export const ExamManagement: React.FC = () => {
                     const totalSc = Math.min(100, Math.max(0, rawSc));
                     const gradeResult = calculateGradeForClass(totalSc, selectedClass, specialStatus);
                     const remarksVal = tempScores[std.id]?.remarks ?? existing?.remarks ?? '';
+                    const stdRanking = calculateStudentClassRanking(std, students, marks);
 
                     return (
                       <tr key={std.id} className="hover:bg-slate-50 transition-colors">
@@ -699,6 +763,33 @@ export const ExamManagement: React.FC = () => {
                             <option value="Audit">Audit</option>
                           </select>
                         </td>
+                        <td className="py-3 px-3 text-center font-mono font-extrabold text-emerald-950">
+                          {stdRanking.subjectsCount > 0 ? (
+                            <span>
+                              {stdRanking.totalRawScore}
+                              <span className="text-[10px] text-slate-400 font-normal">/{stdRanking.maxPossibleScore}</span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-normal">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          {stdRanking.rank !== null ? (
+                            <span className={`px-2 py-0.5 rounded-md font-black text-[11px] border ${
+                              stdRanking.rank === 1
+                                ? 'bg-amber-100 text-amber-950 border-amber-300'
+                                : stdRanking.rank === 2
+                                ? 'bg-slate-100 text-slate-800 border-slate-300'
+                                : stdRanking.rank === 3
+                                ? 'bg-orange-100 text-orange-900 border-orange-300'
+                                : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                            }`}>
+                              {stdRanking.shortPositionLabel}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
                         <td className="py-3 px-3">
                           <input
                             type="text"
@@ -714,6 +805,243 @@ export const ExamManagement: React.FC = () => {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 1B: CLASS POSITIONS & CUMULATIVE RAW SCORES (CLASS BY CLASS) */}
+      {/* ========================================================================= */}
+      {activeTab === 'class-ranking' && (
+        <div className="space-y-5">
+          {/* Controls */}
+          <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs print:hidden">
+            <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <span className="font-semibold text-slate-600 mr-2">Class View:</span>
+                {isTeacher && !isJHS && allowedClasses.length === 1 ? (
+                  <div className="inline-flex items-center gap-1.5 bg-slate-100 border border-slate-300 rounded-lg px-3 py-1.5 font-bold text-slate-800">
+                    <Lock className="w-3.5 h-3.5 text-slate-500" />
+                    <span>{allowedClasses[0].name}</span>
+                  </div>
+                ) : (
+                  <select
+                    value={rankingClassFilter}
+                    onChange={(e) => setRankingClassFilter(e.target.value)}
+                    className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-bold text-slate-800 cursor-pointer"
+                  >
+                    <option value="All">
+                      {isJHS ? 'All JHS Classes (Class by Class)' : 'All School Classes (Class by Class)'}
+                    </option>
+                    {(isTeacher ? allowedClasses : classes).map((c) => (
+                      <option key={`rk-${c.id || c.name}`} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <span className="font-semibold text-slate-600 mr-2">Score Scope:</span>
+                <select
+                  value={rankingExamFilter}
+                  onChange={(e) => setRankingExamFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 font-bold text-slate-800 cursor-pointer"
+                >
+                  <option value="all">All Recorded Subjects Combined (Cumulative Raw Score)</option>
+                  <option value="term-exam-01">Terminal Examination ({currentTerm})</option>
+                  <option value="mid-term-01">Mid-Term Assessment</option>
+                  <option value="class-assessment-01">Monthly Class Assessment</option>
+                  <option value="mock-jhs-01">JHS BECE Mock Examination</option>
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                printReportSheet(
+                  'class-by-class-ranking-sheet',
+                  `Grace White Dove Class Raw Score Positions - ${rankingClassFilter === 'All' ? 'All Classes' : rankingClassFilter}`
+                )
+              }
+              className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-amber-300" />
+              Print Class Merit List
+            </button>
+          </div>
+
+          <div id="class-by-class-ranking-sheet" className="space-y-6">
+            {rankingClassNames.map((clsName) => {
+              const leaderboard = getClassRawScoreLeaderboard(clsName, students, marks, {
+                examId: rankingExamFilter
+              });
+              if (leaderboard.length === 0) return null;
+
+              const assessed = leaderboard.filter((e) => e.scoredSubjectsCount > 0);
+              const highestTotal = assessed.length > 0 ? Math.max(...assessed.map((e) => e.totalRawScore)) : 0;
+              const avgTotal =
+                assessed.length > 0
+                  ? Math.round((assessed.reduce((s, e) => s + e.totalRawScore, 0) / assessed.length) * 10) / 10
+                  : 0;
+              const isLowerCls = isLowerPrimaryOrPreschool(clsName);
+
+              return (
+                <div
+                  key={clsName}
+                  className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden break-inside-avoid"
+                >
+                  <div className="bg-emerald-950 text-white p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-400 text-emerald-950 flex items-center justify-center shrink-0">
+                        <Trophy className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-extrabold font-['Outfit']">
+                          {clsName} — Class Raw Score &amp; Position Sheet
+                        </h3>
+                        <p className="text-[11px] text-emerald-200">
+                          {leaderboard.length} Enrolled • {assessed.length} Assessed &amp; Positioned • Sum of all recorded subject marks
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-xs">
+                      <div className="bg-white/10 px-3 py-1.5 rounded-xl border border-white/15 text-center">
+                        <span className="text-[9px] uppercase text-emerald-200 block font-bold">Highest Total</span>
+                        <span className="font-mono font-black text-amber-300">
+                          {assessed.length > 0 ? highestTotal : '—'}
+                        </span>
+                      </div>
+                      <div className="bg-white/10 px-3 py-1.5 rounded-xl border border-white/15 text-center">
+                        <span className="text-[9px] uppercase text-emerald-200 block font-bold">Class Avg Total</span>
+                        <span className="font-mono font-black text-white">
+                          {assessed.length > 0 ? avgTotal : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-700 uppercase text-[10px] tracking-wider font-bold border-b border-slate-200">
+                          <th className="py-3 px-3 text-center w-20">Position</th>
+                          <th className="py-3 px-3 w-16">Roll #</th>
+                          <th className="py-3 px-3">Student Name</th>
+                          <th className="py-3 px-3">Admission #</th>
+                          <th className="py-3 px-3 text-center">Subjects</th>
+                          <th className="py-3 px-3 text-center">Total Raw Score</th>
+                          <th className="py-3 px-3 text-center">Average (%)</th>
+                          <th className="py-3 px-3 text-center">{isLowerCls ? 'Tier' : 'Grade'}</th>
+                          <th className="py-3 px-3">Standing</th>
+                          <th className="py-3 px-3 text-right print:hidden">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {leaderboard.map((entry) => (
+                          <tr
+                            key={entry.student.id}
+                            className={`hover:bg-slate-50/80 transition-colors ${
+                              entry.rank === 1 ? 'bg-amber-50/40' : ''
+                            }`}
+                          >
+                            <td className="py-3 px-3 text-center">
+                              {entry.rank !== null ? (
+                                <span
+                                  className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded-lg font-black text-xs border ${
+                                    entry.rank === 1
+                                      ? 'bg-amber-400 text-emerald-950 border-amber-500 shadow-2xs'
+                                      : entry.rank === 2
+                                      ? 'bg-slate-200 text-slate-900 border-slate-300'
+                                      : entry.rank === 3
+                                      ? 'bg-orange-100 text-orange-950 border-orange-300'
+                                      : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                  }`}
+                                >
+                                  {entry.ordinalRank}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 font-semibold">—</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 font-mono font-bold text-slate-500">
+                              {entry.student.rollNo || '—'}
+                            </td>
+                            <td className="py-3 px-3 font-bold text-slate-900">
+                              {entry.student.firstName} {entry.student.lastName}
+                            </td>
+                            <td className="py-3 px-3 font-mono text-emerald-900 font-semibold">
+                              {entry.student.admissionNo}
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-slate-700">
+                              {entry.subjectsCount}
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono font-black text-emerald-950 text-sm">
+                              {entry.scoredSubjectsCount > 0 ? (
+                                <>
+                                  {entry.totalRawScore}
+                                  <span className="text-[10px] font-normal text-slate-400">
+                                    {' '}
+                                    / {entry.maxPossibleScore}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-slate-400 font-normal text-xs">No Marks</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-slate-800">
+                              {entry.scoredSubjectsCount > 0 ? `${entry.averageScore}%` : '—'}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              {entry.gradeResult ? (
+                                <span
+                                  className={`px-2 py-0.5 rounded font-black text-[11px] border ${entry.gradeResult.badgeClass}`}
+                                >
+                                  {isLowerCls
+                                    ? entry.gradeResult.position || entry.gradeResult.grade
+                                    : `Grade ${entry.gradeResult.grade}`}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-slate-700">
+                              {entry.gradeResult?.interpretation || 'Pending Marks'}
+                            </td>
+                            <td className="py-3 px-3 text-right print:hidden">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReportClassFilter(entry.student.className);
+                                  setReportStudentId(entry.student.id);
+                                  setActiveTab('report-card');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-800 text-emerald-900 hover:text-white font-bold text-[11px] transition-colors cursor-pointer"
+                              >
+                                Report Card
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
+
+            {rankingClassNames.every(
+              (clsName) => getClassRawScoreLeaderboard(clsName, students, marks, { examId: rankingExamFilter }).length === 0
+            ) && (
+              <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2">
+                <Users className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-700">No Enrolled Students Found for Selected Class</p>
+                <p className="text-xs text-slate-500">Select a class with enrolled students and recorded marks to view class positions.</p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -903,30 +1231,35 @@ export const ExamManagement: React.FC = () => {
                 </span>
               </div>
               <div>
-                <span className="text-emerald-900 block text-[9px] print:text-[8pt] uppercase font-bold">Roll / Position</span>
+                <span className="text-emerald-900 block text-[9px] print:text-[8pt] uppercase font-bold">Roll / Class Position</span>
                 <span className="font-bold text-slate-900">
-                  Roll #{currentReportStudent.rollNo || '01'}
+                  Roll #{currentReportStudent.rollNo || '01'} •{' '}
+                  <strong className="text-emerald-950">{reportStudentRanking.positionLabel}</strong>
                 </span>
               </div>
             </div>
 
             {/* 3. Academic KPI Banner */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 print:gap-1.5 shrink-0 print:my-1">
-              {isStudentLowerPrimary ? (
-                <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                  <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Overall Position</span>
-                  <span className="text-xl print:text-base font-black text-emerald-950 font-['Outfit']">
-                    {studentMarks.length > 0 ? averagePositionResult.position : '—'}
+              <div className="bg-amber-50 border border-amber-300 p-2.5 print:p-1.5 rounded-lg text-center">
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-amber-900 block">Class Position</span>
+                <span className="text-xl print:text-base font-black text-emerald-950 font-['Outfit']">
+                  {reportStudentRanking.rank !== null ? reportStudentRanking.shortPositionLabel : '—'}
+                </span>
+                {reportStudentRanking.rank !== null && (
+                  <span className="block text-[9px] font-semibold text-amber-800">
+                    {reportStudentRanking.assessedCount} assessed in class
                   </span>
-                </div>
-              ) : (
-                <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                  <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Overall Grade</span>
-                  <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
-                    {studentMarks.length > 0 ? `Grade ${calculateJHSGrade(averagePercentage).grade}` : '—'}
-                  </span>
-                </div>
-              )}
+                )}
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Total Raw Score</span>
+                <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
+                  {studentMarks.length > 0
+                    ? `${reportStudentRanking.totalRawScore}/${reportStudentRanking.maxPossibleScore}`
+                    : '—'}
+                </span>
+              </div>
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
                 <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Average Raw Score</span>
                 <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
@@ -934,18 +1267,14 @@ export const ExamManagement: React.FC = () => {
                 </span>
               </div>
               <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Subjects Assessed</span>
-                <span className="text-xl print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
-                  {studentMarks.length}
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">
+                  {isStudentLowerPrimary ? 'Tier & Standing' : 'Grade & Standing'}
                 </span>
-              </div>
-              <div className="bg-slate-50 border border-slate-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-slate-500 block">Overall Standing</span>
                 <span className="text-xs print:text-[8.5pt] font-black text-emerald-800 block mt-0.5">
                   {studentMarks.length > 0
                     ? isStudentLowerPrimary
-                      ? averagePositionResult.interpretation
-                      : calculateJHSGrade(averagePercentage).interpretation
+                      ? `${averagePositionResult.position} • ${averagePositionResult.interpretation}`
+                      : `Grade ${calculateJHSGrade(averagePercentage).grade} • ${calculateJHSGrade(averagePercentage).interpretation}`
                     : 'Pending Marks'}
                 </span>
               </div>
@@ -1004,6 +1333,25 @@ export const ExamManagement: React.FC = () => {
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr className="bg-emerald-50 font-extrabold text-emerald-950 border-t-2 border-emerald-900">
+                    <td className="py-2 px-2.5 print:py-1 print:px-2 border border-slate-300 uppercase text-[10px]">
+                      Total Raw Score ({studentMarks.length} Subjects)
+                    </td>
+                    <td className="py-2 px-2.5 print:py-1 print:px-2 text-center font-mono font-black border border-slate-300">
+                      {reportStudentRanking.totalRawScore} / {reportStudentRanking.maxPossibleScore}
+                    </td>
+                    <td className="py-2 px-2.5 print:py-1 print:px-2 text-center border border-slate-300">
+                      {reportStudentRanking.rank !== null ? reportStudentRanking.shortPositionLabel : '—'}
+                    </td>
+                    <td className="py-2 px-2.5 print:py-1 print:px-2 text-center border border-slate-300 font-mono">
+                      Avg: {averagePercentage}%
+                    </td>
+                    <td className="py-2 px-2.5 print:py-1 print:px-2 border border-slate-300 text-[10.5px]">
+                      Class Position: {reportStudentRanking.positionLabel}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
             ) : (

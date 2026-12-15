@@ -40,6 +40,7 @@ import { getInvoiceFinancialBreakdown, computeWardFinancials } from '../../utils
 import { OfficialPaymentReceiptModal } from '../fees/OfficialPaymentReceiptModal';
 import { downloadPaymentReceiptPdf } from '../../utils/receiptPdfGenerator';
 import { getParentWards, getMarksForStudent } from '../../utils/markMatching';
+import { calculateStudentClassRanking } from '../../utils/classRanking';
 
 export const ParentDashboard: React.FC = () => {
   const {
@@ -152,6 +153,10 @@ export const ParentDashboard: React.FC = () => {
   const wardOverallEval = isWardLowerPrimary
     ? calculateLowerPrimaryGrade(averageScore)
     : calculateJHSGrade(averageScore);
+  const wardClassRanking = useMemo(
+    () => calculateStudentClassRanking(ward, students, marks),
+    [ward, students, marks]
+  );
 
   // Dynamic Attendance
   const wardAttendance = attendance.filter(
@@ -340,33 +345,33 @@ export const ParentDashboard: React.FC = () => {
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Academic Grade</span>
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Academic Position &amp; Score</span>
               <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center">
                 <Award className="w-4 h-4" />
               </div>
             </div>
             <div className="mt-3">
-              <div className="flex items-baseline gap-2">
+              <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-2xl font-black text-slate-900 font-['Outfit']">
-                  {wardMarks.length > 0 ? `${averageScore}%` : '—'}
+                  {wardClassRanking.rank !== null ? wardClassRanking.shortPositionLabel : wardMarks.length > 0 ? `${averageScore}%` : '—'}
                 </span>
                 {wardMarks.length > 0 && (
                   <span className="text-[11px] font-black px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
-                    {isWardLowerPrimary
-                      ? (wardOverallEval as any).position || wardOverallEval.grade
-                      : `Grade ${wardOverallEval.grade}`}
+                    Raw: {wardClassRanking.totalRawScore}/{wardClassRanking.maxPossibleScore}
                   </span>
                 )}
               </div>
               <p className="text-[11px] font-semibold text-emerald-700 mt-1">
                 {wardMarks.length > 0
-                  ? `${wardMarks.length} Subject(s) Assessed • ${wardOverallEval.interpretation}`
+                  ? `Avg ${averageScore}% • ${wardOverallEval.interpretation}`
                   : 'Pending terminal entries'}
               </p>
             </div>
           </div>
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-500">Terminal Report</span>
+            <span className="text-[10px] font-bold text-slate-500">
+              {wardClassRanking.rank !== null ? `Position in ${ward.className}` : 'Terminal Report'}
+            </span>
             <button
               onClick={() => setActiveTab('my-child')}
               className="text-[11px] font-bold text-emerald-800 hover:underline flex items-center gap-1 cursor-pointer"
@@ -454,24 +459,30 @@ export const ParentDashboard: React.FC = () => {
             {/* Subject Scores Table */}
             {wardMarks.length > 0 ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2">
-                    <span className="text-[10px] font-bold uppercase text-emerald-800 block">
-                      {isWardLowerPrimary ? 'Overall Position' : 'Overall Grade'}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-2">
+                    <span className="text-[10px] font-bold uppercase text-amber-900 block">
+                      Class Position
                     </span>
                     <span className="text-sm font-black text-emerald-950">
-                      {isWardLowerPrimary
-                        ? (wardOverallEval as any).position || wardOverallEval.grade
-                        : `Grade ${wardOverallEval.grade}`}
+                      {wardClassRanking.rank !== null ? wardClassRanking.shortPositionLabel : '—'}
+                    </span>
+                  </div>
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2">
+                    <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                      Total Raw Score
+                    </span>
+                    <span className="text-sm font-black font-mono text-emerald-950">
+                      {wardClassRanking.totalRawScore}/{wardClassRanking.maxPossibleScore}
                     </span>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-2">
                     <span className="text-[10px] font-bold uppercase text-slate-500 block">Average</span>
                     <span className="text-sm font-black font-mono text-slate-900">{averageScore}%</span>
                   </div>
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-2">
-                    <span className="text-[10px] font-bold uppercase text-amber-800 block">Standing</span>
-                    <span className="text-[11px] font-black text-amber-950">{wardOverallEval.interpretation}</span>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Standing</span>
+                    <span className="text-[11px] font-black text-emerald-900">{wardOverallEval.interpretation}</span>
                   </div>
                 </div>
 
@@ -524,6 +535,19 @@ export const ParentDashboard: React.FC = () => {
                         );
                       })}
                     </tbody>
+                    <tfoot>
+                      <tr className="bg-emerald-50 font-extrabold text-emerald-950 border-t-2 border-emerald-800">
+                        <td className="py-2 px-1 uppercase text-[10px]">Total Raw Score ({wardMarks.length} Subjects)</td>
+                        <td className="py-2 text-center font-mono font-black">
+                          {wardClassRanking.totalRawScore} / {wardClassRanking.maxPossibleScore}
+                        </td>
+                        <td className="py-2 text-center">
+                          {wardClassRanking.rank !== null ? wardClassRanking.shortPositionLabel : '—'}
+                        </td>
+                        <td className="py-2 text-center font-mono">Avg: {averageScore}%</td>
+                        <td className="py-2 text-[11px]">Position: {wardClassRanking.positionLabel}</td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               </div>

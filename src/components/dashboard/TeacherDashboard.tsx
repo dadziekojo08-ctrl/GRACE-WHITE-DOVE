@@ -36,7 +36,8 @@ import {
   Lock,
   Shield,
   CreditCard,
-  Camera
+  Camera,
+  Trophy
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -65,6 +66,10 @@ import { StudentPhotoUpload } from '../students/StudentPhotoUpload';
 import { QuickPhotoUploadModal } from '../students/QuickPhotoUploadModal';
 import { DigitalIdCardGenerator } from '../students/DigitalIdCardGenerator';
 import { getMarksForStudent } from '../../utils/markMatching';
+import {
+  calculateStudentClassRanking,
+  getClassRawScoreLeaderboard
+} from '../../utils/classRanking';
 
 export type TeacherDashboardTab =
   | 'overview'
@@ -1351,6 +1356,8 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                       <th className="py-3 px-3 text-center">Grade</th>
                     )}
                     <th className="py-3 px-3">Interpretation</th>
+                    <th className="py-3 px-3 text-center">Total Raw Score</th>
+                    <th className="py-3 px-3 text-center">Class Pos.</th>
                     <th className="py-3 px-3">Remarks</th>
                   </tr>
                 </thead>
@@ -1372,6 +1379,7 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                         ? 'Satisfactory progress'
                         : 'Requires remedial attention';
                     const remarkVal = gradeInputMap[std.id]?.remarks ?? existing?.remarks ?? existing?.remark ?? '';
+                    const stdRanking = calculateStudentClassRanking(std, students, marks);
 
                     return (
                       <tr key={std.id} className="hover:bg-slate-50/80">
@@ -1418,6 +1426,35 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                         <td className="py-3 px-3 font-semibold text-slate-700">
                           {gradeResult.interpretation}
                         </td>
+                        <td className="py-3 px-3 text-center font-mono font-extrabold text-emerald-950">
+                          {stdRanking.subjectsCount > 0 ? (
+                            <span>
+                              {stdRanking.totalRawScore}
+                              <span className="text-[10px] text-slate-400 font-normal">/{stdRanking.maxPossibleScore}</span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-normal">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          {stdRanking.rank !== null ? (
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-black border ${
+                                stdRanking.rank === 1
+                                  ? 'bg-amber-100 text-amber-950 border-amber-300'
+                                  : stdRanking.rank === 2
+                                  ? 'bg-slate-100 text-slate-800 border-slate-300'
+                                  : stdRanking.rank === 3
+                                  ? 'bg-orange-100 text-orange-900 border-orange-300'
+                                  : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                              }`}
+                            >
+                              {stdRanking.shortPositionLabel}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
                         <td className="py-3 px-3">
                           <input
                             type="text"
@@ -1442,6 +1479,127 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
               </table>
             </div>
           </div>
+
+          {/* Class-by-Class Cumulative Raw Score & Position Ranking */}
+          {(() => {
+            const distinctClasses: string[] = [];
+            const seenClassKeys = new Set<string>();
+            displayStudents.forEach((s) => {
+              if (!s.className) return;
+              const key = normalizeClassKey(s.className) || s.className.toLowerCase().trim();
+              if (!seenClassKeys.has(key)) {
+                seenClassKeys.add(key);
+                distinctClasses.push(s.className);
+              }
+            });
+
+            if (distinctClasses.length === 0) return null;
+
+            return (
+              <div className="space-y-4">
+                {distinctClasses.map((clsName) => {
+                  const leaderboard = getClassRawScoreLeaderboard(clsName, students, marks);
+                  const assessed = leaderboard.filter((e) => e.scoredSubjectsCount > 0);
+                  const isLowerCls = isLowerPrimaryOrPreschool(clsName);
+
+                  return (
+                    <div key={clsName} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="bg-emerald-950 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-amber-400 text-emerald-950 flex items-center justify-center shrink-0">
+                            <Trophy className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h4 className="font-bold text-xs sm:text-sm font-['Outfit']">
+                              {clsName} — Class Raw Score &amp; Student Positions
+                            </h4>
+                            <p className="text-[11px] text-emerald-200">
+                              {assessed.length} of {leaderboard.length} student(s) ranked by sum of recorded subject marks
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="bg-slate-50 text-slate-500 font-bold border-y border-slate-100 text-[10px] uppercase">
+                              <th className="py-2.5 px-3 text-center w-20">Position</th>
+                              <th className="py-2.5 px-3">Student</th>
+                              <th className="py-2.5 px-3 text-center">Subjects</th>
+                              <th className="py-2.5 px-3 text-center">Total Raw Score</th>
+                              <th className="py-2.5 px-3 text-center">Average (%)</th>
+                              <th className="py-2.5 px-3 text-center">{isLowerCls ? 'Tier' : 'Grade'}</th>
+                              <th className="py-2.5 px-3">Standing</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {leaderboard.map((entry) => (
+                              <tr key={entry.student.id} className={entry.rank === 1 ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'}>
+                                <td className="py-2.5 px-3 text-center">
+                                  {entry.rank !== null ? (
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded font-black text-[11px] border ${
+                                        entry.rank === 1
+                                          ? 'bg-amber-400 text-emerald-950 border-amber-500'
+                                          : entry.rank === 2
+                                          ? 'bg-slate-200 text-slate-900 border-slate-300'
+                                          : entry.rank === 3
+                                          ? 'bg-orange-100 text-orange-950 border-orange-300'
+                                          : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                      }`}
+                                    >
+                                      {entry.ordinalRank}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 font-bold text-slate-900">
+                                  {entry.student.firstName} {entry.student.lastName}
+                                  <span className="block text-[10px] text-slate-400 font-mono font-normal">
+                                    {entry.student.admissionNo}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-700">
+                                  {entry.subjectsCount}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono font-black text-emerald-950">
+                                  {entry.scoredSubjectsCount > 0 ? (
+                                    <>
+                                      {entry.totalRawScore}
+                                      <span className="text-[10px] text-slate-400 font-normal">/{entry.maxPossibleScore}</span>
+                                    </>
+                                  ) : (
+                                    <span className="text-slate-400 font-normal">Pending</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-800">
+                                  {entry.scoredSubjectsCount > 0 ? `${entry.averageScore}%` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  {entry.gradeResult ? (
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-black border ${entry.gradeResult.badgeClass}`}>
+                                      {isLowerCls ? entry.gradeResult.position || entry.gradeResult.grade : `Grade ${entry.gradeResult.grade}`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-slate-700">
+                                  {entry.gradeResult?.interpretation || 'Pending Marks'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 

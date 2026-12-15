@@ -45,6 +45,7 @@ import { getAllowedClassesForTeacher, normalizeClassKey } from '../../utils/clas
 import { StudentPhotoUpload } from './StudentPhotoUpload';
 import { QuickPhotoUploadModal } from './QuickPhotoUploadModal';
 import { getMarksForStudent } from '../../utils/markMatching';
+import { calculateStudentClassRanking } from '../../utils/classRanking';
 import {
   calculateGradeForClass,
   calculateJHSGrade,
@@ -1006,6 +1007,11 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                 const overallEval = isLower
                   ? calculateLowerPrimaryGrade(avgScore)
                   : calculateJHSGrade(avgScore);
+                const studentClassRanking = calculateStudentClassRanking(
+                  activeStudentProfile,
+                  students,
+                  marks
+                );
 
                 return (
                   <div className="space-y-5 animate-in fade-in duration-150">
@@ -1061,14 +1067,27 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                         {studentReportMarks.length > 0 ? (
                           <>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
-                                <span className="text-[10px] font-bold uppercase text-emerald-800 block">
-                                  {isLower ? 'Overall Position' : 'Overall Grade'}
+                              <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-center">
+                                <span className="text-[10px] font-bold uppercase text-amber-900 block">
+                                  Class Position
                                 </span>
                                 <span className="text-base font-black text-emerald-950">
-                                  {isLower
-                                    ? (overallEval as any).position || overallEval.grade
-                                    : `Grade ${overallEval.grade}`}
+                                  {studentClassRanking.rank !== null
+                                    ? studentClassRanking.shortPositionLabel
+                                    : '—'}
+                                </span>
+                                {studentClassRanking.rank !== null && (
+                                  <span className="block text-[9px] text-amber-800 font-semibold">
+                                    {studentClassRanking.assessedCount} assessed in class
+                                  </span>
+                                )}
+                              </div>
+                              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
+                                <span className="text-[10px] font-bold uppercase text-emerald-800 block">
+                                  Total Raw Score
+                                </span>
+                                <span className="text-base font-black font-mono text-emerald-950">
+                                  {studentClassRanking.totalRawScore}/{studentClassRanking.maxPossibleScore}
                                 </span>
                               </div>
                               <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
@@ -1081,18 +1100,12 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                               </div>
                               <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
                                 <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                                  Subjects Filled
+                                  {isLower ? 'Tier & Standing' : 'Grade & Standing'}
                                 </span>
-                                <span className="text-base font-black font-mono text-slate-900">
-                                  {studentReportMarks.length}
-                                </span>
-                              </div>
-                              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-center">
-                                <span className="text-[10px] font-bold uppercase text-amber-800 block">
-                                  Standing
-                                </span>
-                                <span className="text-xs font-black text-amber-950 block mt-0.5">
-                                  {overallEval.interpretation}
+                                <span className="text-xs font-black text-emerald-900 block mt-0.5">
+                                  {isLower
+                                    ? `${(overallEval as any).position || overallEval.grade} • ${overallEval.interpretation}`
+                                    : `Grade ${overallEval.grade} • ${overallEval.interpretation}`}
                                 </span>
                               </div>
                             </div>
@@ -1152,6 +1165,25 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                                     );
                                   })}
                                 </tbody>
+                                <tfoot>
+                                  <tr className="bg-emerald-50 font-extrabold text-emerald-950 border-t-2 border-emerald-800">
+                                    <td className="py-2 px-3 uppercase text-[10px]">
+                                      Total Raw Score ({studentReportMarks.length} Subjects)
+                                    </td>
+                                    <td className="py-2 px-3 text-center font-mono font-black">
+                                      {studentClassRanking.totalRawScore} / {studentClassRanking.maxPossibleScore}
+                                    </td>
+                                    <td className="py-2 px-3 text-center">
+                                      {studentClassRanking.rank !== null ? studentClassRanking.shortPositionLabel : '—'}
+                                    </td>
+                                    <td className="py-2 px-3 text-center font-mono">
+                                      Avg: {avgScore}%
+                                    </td>
+                                    <td className="py-2 px-3 text-[11px]">
+                                      Class Position: {studentClassRanking.positionLabel}
+                                    </td>
+                                  </tr>
+                                </tfoot>
                               </table>
                             </div>
                           </>

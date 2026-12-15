@@ -42,6 +42,7 @@ import {
   isLowerPrimaryOrPreschool
 } from '../../utils/jhsGrading';
 import { getParentWards, getMarksForStudent } from '../../utils/markMatching';
+import { calculateStudentClassRanking } from '../../utils/classRanking';
 
 export type ChildTab = 'academic-report' | 'school-fees';
 
@@ -155,6 +156,10 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
       specialStatus: m.specialStatus
     })),
     ward.className
+  );
+  const wardClassRanking = useMemo(
+    () => calculateStudentClassRanking(ward, students, marks),
+    [ward, students, marks]
   );
 
   // Real Ward Attendance
@@ -352,44 +357,46 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
                   <span className="font-mono font-bold text-slate-900">{ward.admissionNo} {ward.rollNo ? `(Roll: ${ward.rollNo})` : ''}</span>
                 </div>
                 <div>
-                  <span className="text-emerald-900 text-[9px] print:text-[8pt] uppercase font-bold block">Academic Period</span>
-                  <span className="font-bold text-slate-900">{academicYear} • {currentTerm}</span>
+                  <span className="text-emerald-900 text-[9px] print:text-[8pt] uppercase font-bold block">Academic Period &amp; Position</span>
+                  <span className="font-bold text-slate-900">
+                    {academicYear} • {currentTerm} • <strong className="text-emerald-950">{wardClassRanking.positionLabel}</strong>
+                  </span>
                 </div>
               </div>
             </div>
 
             {/* Performance Summary Banner */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 print:gap-1.5 shrink-0 print:my-1">
-              {isLowerPrimaryOrPreschool(ward.className) ? (
-                <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                  <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Overall Position</span>
-                  <span className="text-lg print:text-base font-black text-emerald-950 font-['Outfit'] block mt-0.5">
-                    {wardMarks.length > 0 ? calculateLowerPrimaryGrade(averageScore).position : '—'}
+              <div className="bg-amber-50 border border-amber-300 p-2.5 print:p-1.5 rounded-lg text-center">
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-amber-900 block">Class Position</span>
+                <span className="text-lg print:text-base font-black text-emerald-950 font-['Outfit'] block mt-0.5">
+                  {wardClassRanking.rank !== null ? wardClassRanking.shortPositionLabel : '—'}
+                </span>
+                {wardClassRanking.rank !== null && (
+                  <span className="block text-[9px] font-semibold text-amber-800">
+                    {wardClassRanking.assessedCount} assessed in class
                   </span>
-                </div>
-              ) : (
-                <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                  <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Overall Numerical Grade</span>
-                  <span className="text-lg print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
-                    {wardMarks.length > 0 ? `Grade ${calculateJHSGrade(averageScore).grade}` : '—'}
-                  </span>
-                </div>
-              )}
+                )}
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Total Raw Score</span>
+                <span className="text-lg print:text-base font-black text-emerald-950 font-mono font-['Outfit']">
+                  {wardMarks.length > 0 ? `${wardClassRanking.totalRawScore}/${wardClassRanking.maxPossibleScore}` : '—'}
+                </span>
+              </div>
               <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
                 <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Average Raw Score</span>
                 <span className="text-lg print:text-base font-black text-emerald-950 font-mono font-['Outfit']">{wardMarks.length > 0 ? `${averageScore}%` : '—'}</span>
               </div>
               <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Subjects Assessed</span>
-                <span className="text-lg print:text-base font-black text-emerald-950 font-mono font-['Outfit']">{wardMarks.length}</span>
-              </div>
-              <div className="bg-emerald-50 border border-emerald-200 p-2.5 print:p-1.5 rounded-lg text-center">
-                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">Standing</span>
+                <span className="text-[9px] print:text-[8pt] font-extrabold uppercase text-emerald-800 block">
+                  {isLowerPrimaryOrPreschool(ward.className) ? 'Tier & Standing' : 'Grade & Standing'}
+                </span>
                 <span className="text-xs print:text-[8.5pt] font-black text-emerald-800 block mt-0.5">
                   {wardMarks.length > 0
                     ? isLowerPrimaryOrPreschool(ward.className)
-                      ? calculateLowerPrimaryGrade(averageScore).interpretation
-                      : calculateJHSGrade(averageScore).interpretation
+                      ? `${calculateLowerPrimaryGrade(averageScore).position} • ${calculateLowerPrimaryGrade(averageScore).interpretation}`
+                      : `Grade ${calculateJHSGrade(averageScore).grade} • ${calculateJHSGrade(averageScore).interpretation}`
                     : 'Pending Marks'}
                 </span>
               </div>
@@ -445,6 +452,25 @@ export const ParentMyChild: React.FC<{ initialTab?: ChildTab }> = ({ initialTab 
                       );
                     })}
                   </tbody>
+                  <tfoot>
+                    <tr className="bg-emerald-50 font-extrabold text-emerald-950 border-t-2 border-emerald-900">
+                      <td className="py-2 px-2.5 print:py-1 print:px-2 uppercase text-[10px]">
+                        Total Raw Score ({wardMarks.length} Subjects)
+                      </td>
+                      <td className="py-2 px-2.5 print:py-1 print:px-2 text-center font-mono font-black">
+                        {wardClassRanking.totalRawScore} / {wardClassRanking.maxPossibleScore}
+                      </td>
+                      <td className="py-2 px-2.5 print:py-1 print:px-2 text-center">
+                        {wardClassRanking.rank !== null ? wardClassRanking.shortPositionLabel : '—'}
+                      </td>
+                      <td className="py-2 px-2.5 print:py-1 print:px-2 text-center font-mono">
+                        Avg: {averageScore}%
+                      </td>
+                      <td className="py-2 px-2.5 print:py-1 print:px-2 text-[10.5px]">
+                        Class Position: {wardClassRanking.positionLabel}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             ) : (
