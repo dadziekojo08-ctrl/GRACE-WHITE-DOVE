@@ -130,14 +130,12 @@ export const Header: React.FC<{ onOpenMobileSidebar?: () => void; onOpenPaystack
             <span className={`w-1.5 h-1.5 rounded-full ${isSyncing ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`} />
           </button>
 
-          {/* Term / Academic Year Selector */}
+          {/* Term / Academic Year Selector (Interactive only on Admin / Super Admin portals) */}
           <div className="flex items-center gap-1.5 bg-emerald-800/80 px-2 sm:px-2.5 py-1.5 rounded-lg border border-emerald-700 text-xs">
             <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span className="text-emerald-200 font-medium hidden lg:inline">{academicYear}</span>
             <span className="text-emerald-500 hidden lg:inline">•</span>
-            {activeRole === 'Parent' ? (
-              <span className="text-amber-300 font-bold text-xs">{formatTermLabel(currentTerm)}</span>
-            ) : (
+            {activeRole === 'Admin' || activeRole === 'Super Admin' ? (
               <select
                 value={currentTerm}
                 onChange={(e) => setCurrentTerm(e.target.value)}
@@ -150,6 +148,8 @@ export const Header: React.FC<{ onOpenMobileSidebar?: () => void; onOpenPaystack
                   </option>
                 ))}
               </select>
+            ) : (
+              <span className="text-amber-300 font-bold text-xs">{formatTermLabel(currentTerm)}</span>
             )}
           </div>
 

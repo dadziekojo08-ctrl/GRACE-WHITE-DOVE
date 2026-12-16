@@ -1088,22 +1088,28 @@ export const StudentManagement: React.FC<{ onOpenPaystackForStudent?: (student: 
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 print:hidden">
-                          <div className="inline-flex items-center bg-emerald-900/90 border border-emerald-700 rounded-lg p-0.5">
-                            {SCHOOL_TERMS.map((t) => (
-                              <button
-                                key={t.value}
-                                type="button"
-                                onClick={() => setProfileReportTerm(t.value)}
-                                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                                  normalizeTermName(profileReportTerm) === t.value
-                                    ? 'bg-amber-400 text-emerald-950 shadow-xs'
-                                    : 'text-emerald-100 hover:bg-emerald-800'
-                                }`}
-                              >
-                                {t.label}
-                              </button>
-                            ))}
-                          </div>
+                          {!isTeacher ? (
+                            <div className="inline-flex items-center bg-emerald-900/90 border border-emerald-700 rounded-lg p-0.5">
+                              {SCHOOL_TERMS.map((t) => (
+                                <button
+                                  key={t.value}
+                                  type="button"
+                                  onClick={() => setProfileReportTerm(t.value)}
+                                  className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                    normalizeTermName(profileReportTerm) === t.value
+                                      ? 'bg-amber-400 text-emerald-950 shadow-xs'
+                                      : 'text-emerald-100 hover:bg-emerald-800'
+                                  }`}
+                                >
+                                  {t.label}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-900/90 border border-emerald-700 text-[11px] font-bold text-amber-300">
+                              {formatTermLabel(profileReportTerm)}
+                            </span>
+                          )}
                           {studentReportMarks.length > 0 && (
                             <button
                               type="button"

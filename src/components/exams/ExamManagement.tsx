@@ -406,28 +406,34 @@ export const ExamManagement: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex bg-emerald-950/5 p-1 rounded-xl border border-slate-200 gap-1">
-            {SCHOOL_TERMS.map((termOpt) => {
-              const isActiveTerm = normalizeTermName(currentTerm) === termOpt.value;
-              return (
-                <button
-                  key={termOpt.value}
-                  type="button"
-                  onClick={() => {
-                    setCurrentTerm(termOpt.value);
-                    setTempScores({});
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    isActiveTerm
-                      ? 'bg-emerald-900 text-amber-300 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  {termOpt.label}
-                </button>
-              );
-            })}
-          </div>
+          {isAdmin ? (
+            <div className="inline-flex bg-emerald-950/5 p-1 rounded-xl border border-slate-200 gap-1">
+              {SCHOOL_TERMS.map((termOpt) => {
+                const isActiveTerm = normalizeTermName(currentTerm) === termOpt.value;
+                return (
+                  <button
+                    key={termOpt.value}
+                    type="button"
+                    onClick={() => {
+                      setCurrentTerm(termOpt.value);
+                      setTempScores({});
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      isActiveTerm
+                        ? 'bg-emerald-900 text-amber-300 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                  >
+                    {termOpt.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-emerald-950">
+              Active Term: {formatTermLabel(currentTerm)}
+            </span>
+          )}
           <button
             onClick={() => setActiveTab('report-card')}
             className="px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
@@ -629,20 +635,26 @@ export const ExamManagement: React.FC = () => {
             <div className="flex flex-wrap items-center gap-3">
               <div>
                 <span className="font-semibold text-slate-600 mr-2">Term:</span>
-                <select
-                  value={normalizeTermName(currentTerm)}
-                  onChange={(e) => {
-                    setCurrentTerm(e.target.value);
-                    setTempScores({});
-                  }}
-                  className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
-                >
-                  {SCHOOL_TERMS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                {isAdmin ? (
+                  <select
+                    value={normalizeTermName(currentTerm)}
+                    onChange={(e) => {
+                      setCurrentTerm(e.target.value);
+                      setTempScores({});
+                    }}
+                    className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
+                  >
+                    {SCHOOL_TERMS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="inline-block bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 font-bold text-emerald-950">
+                    {formatTermLabel(currentTerm)}
+                  </span>
+                )}
               </div>
 
               <div>
@@ -942,17 +954,23 @@ export const ExamManagement: React.FC = () => {
 
               <div>
                 <span className="font-semibold text-slate-600 mr-2">Term:</span>
-                <select
-                  value={normalizeTermName(currentTerm)}
-                  onChange={(e) => setCurrentTerm(e.target.value)}
-                  className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
-                >
-                  {SCHOOL_TERMS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                {isAdmin ? (
+                  <select
+                    value={normalizeTermName(currentTerm)}
+                    onChange={(e) => setCurrentTerm(e.target.value)}
+                    className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
+                  >
+                    {SCHOOL_TERMS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="inline-block bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 font-bold text-emerald-950">
+                    {formatTermLabel(currentTerm)}
+                  </span>
+                )}
               </div>
 
               <div>
@@ -1206,17 +1224,23 @@ export const ExamManagement: React.FC = () => {
 
               <div>
                 <span className="font-semibold text-slate-600 mr-2">Term:</span>
-                <select
-                  value={normalizeTermName(currentTerm)}
-                  onChange={(e) => setCurrentTerm(e.target.value)}
-                  className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
-                >
-                  {SCHOOL_TERMS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                {isAdmin ? (
+                  <select
+                    value={normalizeTermName(currentTerm)}
+                    onChange={(e) => setCurrentTerm(e.target.value)}
+                    className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5 font-bold text-emerald-950 cursor-pointer"
+                  >
+                    {SCHOOL_TERMS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="inline-block bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 font-bold text-emerald-950">
+                    {formatTermLabel(currentTerm)}
+                  </span>
+                )}
               </div>
 
               <div>

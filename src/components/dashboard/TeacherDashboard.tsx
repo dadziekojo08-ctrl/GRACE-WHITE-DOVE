@@ -71,7 +71,6 @@ import {
   getClassRawScoreLeaderboard
 } from '../../utils/classRanking';
 import {
-  SCHOOL_TERMS,
   formatTermLabel,
   normalizeTermName,
   isThirdTerm,
@@ -115,7 +114,6 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
     announcements,
     setActiveTab,
     currentTerm,
-    setCurrentTerm,
     academicYear,
     authUsers,
     reportAppraisals,
@@ -753,35 +751,6 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
               <p className="text-xs text-emerald-100/80 mt-0.5">
                 Grace White Dove School Complex • Academic Staff Portal
               </p>
-              {/* Teacher Term Selection Category */}
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-200 flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-amber-300" />
-                  Select Term:
-                </span>
-                <div className="inline-flex rounded-xl bg-emerald-950/70 p-1 border border-emerald-700/80 gap-1">
-                  {SCHOOL_TERMS.map((termOpt) => {
-                    const isActiveTerm = normalizeTermName(currentTerm) === termOpt.value;
-                    return (
-                      <button
-                        key={termOpt.value}
-                        type="button"
-                        onClick={() => {
-                          setCurrentTerm(termOpt.value);
-                          setGradeInputMap({});
-                        }}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          isActiveTerm
-                            ? 'bg-amber-400 text-emerald-950 shadow-xs'
-                            : 'text-emerald-200 hover:text-white hover:bg-emerald-800/60'
-                        }`}
-                      >
-                        {termOpt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
           </div>
 
@@ -1572,21 +1541,10 @@ export const TeacherDashboard: React.FC<{ initialTab?: TeacherDashboardTab }> = 
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={normalizeTermName(currentTerm)}
-                  onChange={(e) => {
-                    setCurrentTerm(e.target.value);
-                    setGradeInputMap({});
-                  }}
-                  aria-label="Grade Book Term"
-                  className="text-xs bg-amber-50 border border-amber-300 rounded-xl px-3 py-1.5 font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-800 cursor-pointer"
-                >
-                  {SCHOOL_TERMS.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                <span className="text-xs bg-amber-50 border border-amber-300 rounded-xl px-3 py-1.5 font-bold text-emerald-950 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                  {formatTermLabel(currentTerm)}
+                </span>
                 <select
                   value={selectedGradeSubject}
                   onChange={(e) => {
